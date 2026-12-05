@@ -18,7 +18,8 @@ export interface SttEngine {
   transcribe?(audio: Float32Array, opts?: object): Promise<unknown>;
   /** Live-only engines. */
   start?(): Promise<void>;
-  stop(): Promise<void>;
+  /** Live-only engines resolve with their gathered result. */
+  stop(): Promise<unknown>;
   on(event: "interim" | "final" | "error" | "status", cb: (e: SttEvent) => void): void;
   dispose(): void;
 }
