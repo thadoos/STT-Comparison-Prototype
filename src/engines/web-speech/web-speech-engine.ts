@@ -166,6 +166,9 @@ export class WebSpeechEngine implements SttEngine {
 
   dispose(): void {
     this.recording = false;
+    this.clearRestart();
+    // A pending stop() resolves with what was gathered so far.
+    if (this.stopPromise && !this.result) this.finish();
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     this.clearRestart();
@@ -257,6 +260,8 @@ export class WebSpeechEngine implements SttEngine {
   private onEnd(): void {
     if (this.done) return;
     if (this.recording && !this.fatal) {
+      // A restart is already scheduled: a repeated end event must not schedule a second one.
+      if (this.restartTimer !== null) return;
       // Chrome ends sessions on silence; keep the origin and accumulated text, and restart.
       this.committed.push(...this.session.values());
       this.session = new Map();
@@ -268,6 +273,11 @@ export class WebSpeechEngine implements SttEngine {
         this.restartTimer = setTimeout(() => {
           this.restartTimer = null;
           if (!this.recording || this.done) return;
+          if (this.fatal) {
+            // A fatal error arrived during the delay: stay stopped; stop() resolves at once.
+            this.recording = false;
+            return;
+          }
           try {
             this.recognition?.start();
           } catch (err) {

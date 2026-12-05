@@ -195,4 +195,41 @@ describe("WebSpeechEngine", () => {
     };
     await expect(new WebSpeechEngine("en-GB", () => rec).start()).rejects.toMatchObject({ kind: "unsupported" });
   });
+  it("a repeated end event during the restart delay schedules one restart", async () => {
+    const eng = new WebSpeechEngine("en-GB", () => rec);
+    await eng.start();
+    rec.onend?.();
+    rec.onend?.();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(rec.starts).toBe(2);
+  });
+
+  it("a fatal error during the restart delay prevents the restart and stop() resolves at once", async () => {
+    const eng = new WebSpeechEngine("en-GB", () => rec);
+    await eng.start();
+    rec.onend?.();
+    rec.fail("network");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(rec.starts).toBe(1);
+    let resolved = false;
+    const p = eng.stop().then((r) => {
+      resolved = true;
+      return r;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolved).toBe(true);
+    expect((await p).error?.message).toBe("network");
+  });
+
+  it("dispose resolves a pending stop() with the gathered result", async () => {
+    rec.stop = () => {}; // end never fires
+    const eng = new WebSpeechEngine("en-GB", () => rec);
+    await eng.start();
+    rec.result(0, [{ t: "hello there", final: true, c: 0.9 }]);
+    const p = eng.stop();
+    eng.dispose();
+    const r = await p;
+    expect(r.finalText).toBe("hello there");
+    expect(r.confidence).toBeCloseTo(0.9);
+  });
 });
