@@ -4,7 +4,7 @@ import { WebSpeechEngine, type WebSpeechResult } from "../engines/web-speech/web
 import { buildEntry } from "../log/entry";
 import type { DeviceInfo, LogEntry } from "../log/schema";
 import { runKey, type AppState, type Store } from "../state/store";
-import { DEFAULT_TAGS, type Clip, type ModelId } from "../types";
+import { DEFAULT_TAGS, type AppliedCapture, type AudioStats, type Clip, type ModelId } from "../types";
 
 export interface RecordingDeps {
   store: Store<AppState>;
@@ -14,6 +14,31 @@ export interface RecordingDeps {
   saveClip(clip: Clip): Promise<void>;
   /** Stores a log entry and adds it to the state. */
   addEntry(entry: LogEntry): Promise<void>;
+}
+
+export interface NewClipInput {
+  pcm16k: Float32Array;
+  stats: AudioStats;
+  capture: AppliedCapture;
+  models: ModelId[];
+  referenceText?: string;
+}
+
+/** Builds the clip for a finished capture: next index, default tags, 16 kHz WAV. */
+export function buildClip(store: Store<AppState>, input: NewClipInput): Clip {
+  const { clips, sessionId } = store.get();
+  return {
+    id: crypto.randomUUID(),
+    sessionId,
+    index: clips.reduce((max, c) => Math.max(max, c.index), 0) + 1,
+    createdAt: new Date().toISOString(),
+    wav: encodeWav(input.pcm16k, 16000),
+    stats: input.stats,
+    capture: input.capture,
+    referenceText: input.referenceText ?? "",
+    tags: { ...DEFAULT_TAGS },
+    models: input.models,
+  };
 }
 
 const ELAPSED_INTERVAL_MS = 250;
@@ -113,19 +138,12 @@ export function createRecordingController(deps: RecordingDeps): { toggle(): void
     recorder = null;
     store.set({ recording: false, level: 0 });
 
-    const clips = store.get().clips;
-    const clip: Clip = {
-      id: crypto.randomUUID(),
-      sessionId: store.get().sessionId,
-      index: clips.reduce((max, c) => Math.max(max, c.index), 0) + 1,
-      createdAt: new Date().toISOString(),
-      wav: encodeWav(result.pcm16k, 16000),
+    const clip = buildClip(store, {
+      pcm16k: result.pcm16k,
       stats: result.stats,
       capture: result.applied,
-      referenceText: "",
-      tags: { ...DEFAULT_TAGS },
       models,
-    };
+    });
     const key = runKey(clip.id, "web-speech");
     if (session) {
       store.set((st) => ({

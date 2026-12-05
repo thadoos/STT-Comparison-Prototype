@@ -145,16 +145,18 @@ export async function startApp(root: HTMLElement): Promise<void> {
     updateSettings({ selectedModels: MODEL_IDS.filter((m) => next.includes(m)) });
   }
 
+  async function saveClip(clip: Clip): Promise<void> {
+    await db.putClip(clip);
+    store.set((s) => ({ clips: [...s.clips, clip] }));
+    runner.enqueue(clip, clip.models);
+    models.startRunner();
+  }
+
   const recording = createRecordingController({
     store,
     announce,
     device,
-    saveClip: async (clip) => {
-      await db.putClip(clip);
-      store.set((s) => ({ clips: [...s.clips, clip] }));
-      runner.enqueue(clip, clip.models);
-      models.startRunner();
-    },
+    saveClip,
     addEntry: async (e) => {
       await addEntry(e);
     },
@@ -266,6 +268,10 @@ export async function startApp(root: HTMLElement): Promise<void> {
     store.set({ clips: await db.listClips(), entries: await db.listEntries() });
   }
   store.set({ micBusy: false });
+  if (import.meta.env.DEV) {
+    const { registerDebugHook } = await import("./dev/debug-hook");
+    registerDebugHook(store, saveClip);
+  }
   if (recovered && restored) {
     announce(`A ${getEntry(recovered.model).label} run was interrupted when the page closed. It is logged as a crash.`);
   } else {
