@@ -20,15 +20,27 @@ export interface BuildEntryInput {
   output: LogEntry["output"];
   error: LogEntry["error"];
   modelVersion: string;
+  /** Overrides the clip's audio fields (warm-up entries describe the synthetic silence). */
+  audio?: LogEntry["audio"];
+  /** Overrides the clip's reference text (warm-up entries have none). */
+  referenceText?: string;
 }
 
 export function buildEntry(input: BuildEntryInput): LogEntry {
   const { clip } = input;
   const { processingMs } = input.timings;
+  const audio: LogEntry["audio"] = input.audio ?? {
+    durationMs: clip.stats.durationMs,
+    peak: clip.stats.peak,
+    clipped: clip.stats.clipped,
+    tooQuiet: clip.stats.tooQuiet,
+    file: `clip-${String(clip.index).padStart(3, "0")}.wav`,
+  };
+  const referenceText = input.referenceText ?? clip.referenceText;
   const rtf =
-    input.mode === "live-only" || input.error !== null || processingMs === null || clip.stats.durationMs <= 0
+    input.mode === "live-only" || input.error !== null || processingMs === null || audio.durationMs <= 0
       ? null
-      : processingMs / clip.stats.durationMs;
+      : processingMs / audio.durationMs;
   return {
     schemaVersion: 1,
     sessionId: input.sessionId,
@@ -42,20 +54,14 @@ export function buildEntry(input: BuildEntryInput): LogEntry {
     mode: input.mode,
     device: input.device,
     capture: clip.capture,
-    audio: {
-      durationMs: clip.stats.durationMs,
-      peak: clip.stats.peak,
-      clipped: clip.stats.clipped,
-      tooQuiet: clip.stats.tooQuiet,
-      file: `clip-${String(clip.index).padStart(3, "0")}.wav`,
-    },
+    audio,
     run: input.run,
-    referenceText: clip.referenceText,
+    referenceText,
     events: input.events,
     finalText: input.finalText,
     timings: { ...input.timings, rtf },
     output: { ...input.output, suspectEmpty: isSuspectEmpty(input.finalText) },
-    accuracy: computeAccuracy(clip.referenceText, input.finalText),
+    accuracy: computeAccuracy(referenceText, input.finalText),
     error: input.error,
     versions: {
       app: APP_VERSION,
@@ -66,6 +72,19 @@ export function buildEntry(input: BuildEntryInput): LogEntry {
   };
 }
 
+/** Reference text and accuracy are not synced to warm-up entries: they transcribe silence, not the clip. */
 export function withReference(entry: LogEntry, ref: string): LogEntry {
+  if (entry.run.warmup) return entry;
   return { ...entry, referenceText: ref, accuracy: computeAccuracy(ref, entry.finalText) };
+}
+
+/**
+ * Brings a stored entry in line with the clip's current reference text and tags.
+ * Returns the same object when nothing changed. Warm-up entries keep their empty reference.
+ */
+export function syncWithClip(entry: LogEntry, clip: Clip): LogEntry {
+  let e = entry;
+  if (!e.run.warmup && e.referenceText !== clip.referenceText) e = withReference(e, clip.referenceText);
+  if (JSON.stringify(e.tags) !== JSON.stringify(clip.tags)) e = { ...e, tags: { ...clip.tags } };
+  return e;
 }

@@ -1,3 +1,4 @@
+import { syncWithClip } from "../log/entry";
 import type { LogEntry } from "../log/schema";
 import { getEntry } from "../models/catalogue";
 import type { QueueRunner } from "../queue/runner";
@@ -14,7 +15,6 @@ export interface ClipActionDeps {
   /** Shared with the runner wiring: output for these clips is dropped. */
   deleted: Set<string>;
   startRunner(): void;
-  syncWithClip(entry: LogEntry, clip: Clip): LogEntry;
 }
 
 const EDIT_DEBOUNCE_MS = 400;
@@ -74,7 +74,7 @@ export function createClipActions(deps: ClipActionDeps): {
       updated = clip;
       const entries = s.entries.map((x) => {
         if (x.entry.clipId !== clipId) return x;
-        const entry = deps.syncWithClip(x.entry, clip);
+        const entry = syncWithClip(x.entry, clip);
         if (entry === x.entry) return x;
         const next = { key: x.key, entry };
         changed.push(next);

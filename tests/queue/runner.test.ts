@@ -224,6 +224,18 @@ describe("QueueRunner", () => {
     });
   });
 
+  it("warm-up entries log the silence's audio and no reference", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY]);
+    await runToIdle(h.runner);
+    const [w] = warmups(await entries());
+    expect(w?.audio).toEqual({ durationMs: 1000, peak: 0, clipped: false, tooQuiet: true, file: "" });
+    expect(w?.referenceText).toBe("");
+    expect(w?.accuracy.wer).toBeNull();
+    expect(w?.accuracy.exactMatch).toBeNull();
+    expect(w?.timings.rtf).toBe(10 / 1000);
+  });
+
   it("logs modelLoad cached when the model was cached before loading", async () => {
     const h = makeRunner({ cached: () => true });
     h.runner.enqueue(c1, [TINY]);

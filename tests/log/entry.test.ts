@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildEntry, withReference, type BuildEntryInput } from "../../src/log/entry";
+import { buildEntry, syncWithClip, withReference, type BuildEntryInput } from "../../src/log/entry";
 import { isValidTags, type DeviceInfo } from "../../src/log/schema";
 import { DEFAULT_TAGS, type Clip } from "../../src/types";
 
@@ -81,5 +81,40 @@ describe("isValidTags", () => {
   });
   it("rejects non-objects", () => {
     expect(isValidTags(null)).toBe(false);
+  });
+});
+
+describe("warm-up overrides", () => {
+  const warmAudio = { durationMs: 1000, peak: 0, clipped: false, tooQuiet: true, file: "" };
+  const warmRun = { batchId: "b", order: 0, clipIndex: 0, warmup: true, concurrentRecording: false, timestamp: "t" };
+
+  it("uses the audio and reference overrides: accuracy null, rtf over 1 s", () => {
+    const e = buildEntry(makeInput({ audio: warmAudio, referenceText: "", run: warmRun }));
+    expect(e.audio).toEqual(warmAudio);
+    expect(e.referenceText).toBe("");
+    expect(e.accuracy).toEqual({ wer: null, subs: null, dels: null, ins: null, cer: null, exactMatch: null });
+    expect(e.timings.rtf).toBe(0.5);
+  });
+
+  it("withReference leaves warm-up entries unchanged", () => {
+    const e = buildEntry(makeInput({ audio: warmAudio, referenceText: "", run: warmRun }));
+    expect(withReference(e, "turn on the light")).toBe(e);
+  });
+
+  it("syncWithClip syncs tags but not the reference of warm-up entries", () => {
+    const e = buildEntry(makeInput({ audio: warmAudio, referenceText: "", run: warmRun }));
+    const clip = { ...makeClip(), tags: { condition: "noisy" as const, type: "sentence" as const, note: "x" } };
+    const synced = syncWithClip(e, clip);
+    expect(synced.referenceText).toBe("");
+    expect(synced.accuracy.wer).toBeNull();
+    expect(synced.tags).toEqual(clip.tags);
+  });
+
+  it("syncWithClip updates the reference of measured entries and returns the same object when unchanged", () => {
+    const e = buildEntry(makeInput());
+    expect(syncWithClip(e, makeClip())).toBe(e);
+    const synced = syncWithClip(e, makeClip(1, "turn on the lamp"));
+    expect(synced.referenceText).toBe("turn on the lamp");
+    expect(synced.accuracy.wer).toBe(0.25);
   });
 });

@@ -77,6 +77,14 @@ interface Collector {
 
 const WARMUP_SAMPLES = 16000;
 const WARMUP_DURATION_MS = 1000;
+/** Audio fields of warm-up entries: 1 s of silence, not the clip. */
+const WARMUP_AUDIO: LogEntry["audio"] = {
+  durationMs: WARMUP_DURATION_MS,
+  peak: 0,
+  clipped: false,
+  tooQuiet: true,
+  file: "",
+};
 const PROGRESS_INTERVAL_MS = 100;
 /** Error kinds after which the engine has reset its worker and the model must be reloaded. */
 const RESET_KINDS: readonly string[] = ["timeout", "crash", "oom"];
@@ -471,6 +479,7 @@ export class QueueRunner {
       },
       error: r.error,
       modelVersion: ctx.modelVersion,
+      ...(r.warmup ? { audio: WARMUP_AUDIO, referenceText: "" } : {}),
     });
   }
 

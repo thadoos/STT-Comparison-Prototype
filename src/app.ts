@@ -1,7 +1,7 @@
 import { detectBackend, getDeviceInfo } from "./device/device-info";
 import { isWebSpeechSupported } from "./engines/web-speech/web-speech-engine";
 import { WhisperEngine } from "./engines/whisper/whisper-engine";
-import { withReference } from "./log/entry";
+import { syncWithClip } from "./log/entry";
 import type { DeviceInfo, LogEntry } from "./log/schema";
 import { getEntry } from "./models/catalogue";
 import { QueueRunner } from "./queue/runner";
@@ -70,14 +70,6 @@ export async function startApp(root: HTMLElement): Promise<void> {
     return d;
   };
   const models: ModelManager = createModelManager({ store, engine, runner: () => runner, announce });
-
-  /** Brings a stored entry in line with the clip's current reference text and tags. */
-  function syncWithClip(entry: LogEntry, clip: Clip): LogEntry {
-    let e = entry;
-    if (e.referenceText !== clip.referenceText) e = withReference(e, clip.referenceText);
-    if (JSON.stringify(e.tags) !== JSON.stringify(clip.tags)) e = { ...e, tags: { ...clip.tags } };
-    return e;
-  }
 
   async function addEntry(entry: LogEntry): Promise<number | null> {
     if (deleted.has(entry.clipId)) return null;
@@ -168,7 +160,6 @@ export async function startApp(root: HTMLElement): Promise<void> {
     announce,
     deleted,
     startRunner: () => models.startRunner(),
-    syncWithClip,
   });
 
   async function clearEverything(): Promise<void> {
