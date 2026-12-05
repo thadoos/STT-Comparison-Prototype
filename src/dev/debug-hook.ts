@@ -2,7 +2,7 @@ import { resampleTo16k } from "../audio/resample";
 import { computeStats } from "../audio/stats";
 import { decodeWav } from "../audio/wav";
 import type { AppState, Store } from "../state/store";
-import type { Clip } from "../types";
+import { DEFAULT_TAGS, type Clip } from "../types";
 import { buildClip } from "../ui/recording";
 
 interface SttDebug {
@@ -17,7 +17,10 @@ declare global {
   }
 }
 
-/** Development only: adds clips without a microphone, through the same path as a recording. */
+/**
+ * Development only: adds clips without a microphone, through the same path as a recording.
+ * Samples in `dev-samples/` are served at `/dev-samples/<name>.wav` by the development server.
+ */
 export function registerDebugHook(store: Store<AppState>, saveClip: (clip: Clip) => Promise<void>): void {
   async function addClip(pcm16k: Float32Array, referenceText = ""): Promise<string> {
     const clip = buildClip(store, {
@@ -27,6 +30,8 @@ export function registerDebugHook(store: Store<AppState>, saveClip: (clip: Clip)
       // Web Speech needs a live microphone, so debug clips have no entry for it.
       models: store.get().settings.selectedModels.filter((m) => m !== "web-speech"),
       referenceText,
+      // Marks debug clips so they can be told apart from recordings.
+      tags: { ...DEFAULT_TAGS, note: "debug" },
     });
     await saveClip(clip);
     return clip.id;

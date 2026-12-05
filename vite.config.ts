@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { localGit, resolveAppVersion } from "./scripts/app-version";
+import { devSamples } from "./scripts/dev-samples";
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf-8")) as {
   version: string;
@@ -13,6 +15,7 @@ const isolationHeaders = {
 };
 
 export default defineConfig({
+  plugins: [devSamples(fileURLToPath(new URL("./dev-samples", import.meta.url)))],
   define: {
     __APP_VERSION__: JSON.stringify(resolveAppVersion(pkg.version, process.env.COMMIT_REF, localGit)),
     __TRANSFORMERS_VERSION__: JSON.stringify(pkg.dependencies["@huggingface/transformers"]),

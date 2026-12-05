@@ -4,7 +4,7 @@ import { WebSpeechEngine, type WebSpeechResult } from "../engines/web-speech/web
 import { buildEntry } from "../log/entry";
 import type { DeviceInfo, LogEntry } from "../log/schema";
 import { runKey, type AppState, type Store } from "../state/store";
-import { DEFAULT_TAGS, type AppliedCapture, type AudioStats, type Clip, type ModelId } from "../types";
+import { DEFAULT_TAGS, type AppliedCapture, type AudioStats, type Clip, type ClipTags, type ModelId } from "../types";
 
 export interface RecordingDeps {
   store: Store<AppState>;
@@ -22,6 +22,8 @@ export interface NewClipInput {
   capture: AppliedCapture;
   models: ModelId[];
   referenceText?: string;
+  /** Defaults to `DEFAULT_TAGS`. */
+  tags?: ClipTags;
 }
 
 /** Builds the clip for a finished capture: next index, default tags, 16 kHz WAV. */
@@ -36,7 +38,7 @@ export function buildClip(store: Store<AppState>, input: NewClipInput): Clip {
     stats: input.stats,
     capture: input.capture,
     referenceText: input.referenceText ?? "",
-    tags: { ...DEFAULT_TAGS },
+    tags: { ...(input.tags ?? DEFAULT_TAGS) },
     models: input.models,
   };
 }

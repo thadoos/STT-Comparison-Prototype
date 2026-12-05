@@ -33,12 +33,12 @@ Each origin has its own model cache, so models must be downloaded again for ever
 
 ## Development samples
 
-In development, clips can be added without a microphone. `public/dev-samples/*.wav` is gitignored; generate samples on macOS with `say` and `afconvert`:
+In development, clips can be added without a microphone. Samples live in `dev-samples/` (WAV files are gitignored). The development server serves them at `/dev-samples/`; the folder is outside `public/`, so samples are never copied into production builds. Generate samples on macOS with `say` and `afconvert`:
 
 ```
-mkdir -p public/dev-samples
+mkdir -p dev-samples
 say -o /tmp/sample-1.aiff "The quick brown fox jumps over the lazy dog"
-afconvert -f WAVE -d LEI16@16000 -c 1 /tmp/sample-1.aiff public/dev-samples/sample-1.wav
+afconvert -f WAVE -d LEI16@16000 -c 1 /tmp/sample-1.aiff dev-samples/sample-1.wav
 ```
 
 Then run in the browser console:
@@ -47,7 +47,9 @@ Then run in the browser console:
 await __sttDebug.addClipFromUrl("/dev-samples/sample-1.wav", "The quick brown fox jumps over the lazy dog");
 ```
 
-`__sttDebug` also provides `addClip(pcm16k, referenceText)` and `state()`. It is registered only in development and is absent from production builds.
+`__sttDebug` also provides `addClip(pcm16k, referenceText)` and `state()`. It is registered only in development and is absent from production builds. Clips added through it carry the tag note `debug`.
+
+Do not collect real test data on the development origin (`localhost`). Its clips, logs and model cache are separate from the deployed site's, and development builds include the debug hook. Collect real data on the deployed site only.
 
 ## Browser support
 
