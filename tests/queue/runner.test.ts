@@ -4,7 +4,8 @@ import { encodeWav } from "../../src/audio/wav";
 import { EngineError, type WhisperEngine } from "../../src/engines/whisper/whisper-engine";
 import type { SttEvent } from "../../src/engines/types";
 import type { DeviceInfo, LogEntry } from "../../src/log/schema";
-import { QueueRunner, type ReplayEngine, type RunState } from "../../src/queue/runner";
+import { QueueRunner, type ReplayEngine, type RunnerStore, type RunState } from "../../src/queue/runner";
+import * as db from "../../src/store/db";
 import { clearAll, deleteClip, getInProgress, listEntries, putClip, type InProgress } from "../../src/store/db";
 import { DEFAULT_SETTINGS, DEFAULT_TAGS, type Clip, type ModelId, type Settings } from "../../src/types";
 
@@ -108,6 +109,7 @@ function makeRunner(opts: {
   settings?: Partial<Settings>;
   now?: () => number;
   backend?: "webgpu" | "wasm";
+  store?: RunnerStore;
 } = {}): Harness {
   const engine = new FakeEngine();
   const confirms: ModelId[] = [];
@@ -127,6 +129,7 @@ function makeRunner(opts: {
     },
     rand: () => 0.5,
     ...(opts.now ? { now: opts.now } : {}),
+    ...(opts.store ? { store: opts.store } : {}),
   });
   const states: RunState[] = [];
   runner.on("run", (s) => states.push({ ...s }));
@@ -626,6 +629,28 @@ describe("QueueRunner", () => {
     ]);
     const m = await getInProgress();
     expect(m).toBeNull();
+  });
+
+  it("an error escaping the batch clears the marker and fails the batch's unfinished runs", async () => {
+    let adds = 0;
+    const store: RunnerStore = {
+      getClip: db.getClip,
+      setInProgress: db.setInProgress,
+      addEntry: async (e) => {
+        // The warm-up entry is stored; the first measured entry fails.
+        if (++adds === 2) throw new Error("quota exceeded");
+        return db.addEntry(e);
+      },
+    };
+    const h = makeRunner({ store });
+    h.runner.enqueue(c1, [TINY, BASE]);
+    h.runner.enqueue(c2, [TINY, BASE]);
+    await runToIdle(h.runner);
+    expect(await getInProgress()).toBeNull();
+    const final = new Map(h.states.map((s) => [`${s.clipId}:${s.model}`, s.status]));
+    expect([...final.values()].every((st) => st === "error")).toBe(true);
+    expect(final.size).toBe(4);
+    expect(h.runner.isRunning).toBe(false);
   });
 
   it("a pre-load marker on a webgpu device records webgpu", async () => {

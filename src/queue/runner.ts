@@ -97,6 +97,10 @@ function toEntryError(err: unknown): NonNullable<EntryError> {
   return { kind: "other", message: err instanceof Error ? err.message : String(err) };
 }
 
+function runId(clipId: string, model: ModelId): string {
+  return `${clipId}\u0000${model}`;
+}
+
 function countRevisions(events: LogEntry["events"]): number {
   let prev: string | null = null;
   let revisions = 0;
@@ -127,6 +131,8 @@ export class QueueRunner {
   /** Set after a timeout, crash or out-of-memory error: the next run reloads the model. */
   private needsReload = false;
   private current: Collector | null = null;
+  /** Runs of the current batch that have not yet reached done or error, by run key. */
+  private readonly unfinished = new Map<string, PendingRun>();
 
   constructor(opts: QueueRunnerOptions) {
     this.opts = opts;
@@ -151,7 +157,7 @@ export class QueueRunner {
   enqueue(clip: Clip, models: ModelId[]): void {
     for (const model of models) {
       if (getEntry(model).mode !== "replay") continue;
-      const key = `${clip.id}\u0000${model}`;
+      const key = runId(clip.id, model);
       if (this.pending.has(key)) continue;
       this.pending.set(key, { clipId: clip.id, clipIndex: clip.index, model });
       this.emitRun({ clipId: clip.id, model, status: "queued", interimText: "" });
@@ -181,9 +187,11 @@ export class QueueRunner {
       }
     } catch (err) {
       console.error("Queue runner stopped", err);
+      await this.abandonBatch();
     } finally {
       this.running = false;
       this.cancelled.clear();
+      this.unfinished.clear();
       for (const cb of this.idleListeners) {
         try {
           cb();
@@ -194,7 +202,24 @@ export class QueueRunner {
     }
   }
 
+  /** After an unexpected error: clears the marker and marks the batch's unfinished runs as failed. */
+  private async abandonBatch(): Promise<void> {
+    try {
+      await this.store.setInProgress(null);
+    } catch (err) {
+      console.error("Clearing the in-progress marker failed", err);
+    }
+    const runs = [...this.unfinished.values()];
+    this.unfinished.clear();
+    for (const run of runs) {
+      if (this.cancelled.has(run.clipId)) continue;
+      this.emitRun({ clipId: run.clipId, model: run.model, status: "error", interimText: "" });
+    }
+  }
+
   private async runBatch(batch: PendingRun[]): Promise<void> {
+    this.unfinished.clear();
+    for (const run of batch) this.unfinished.set(runId(run.clipId, run.model), run);
     const batchId = crypto.randomUUID();
     const plan = planBatch(batch, this.opts.engine.loadedModel, this.rand);
     const recorded = new Map<string, number>();
@@ -504,6 +529,7 @@ export class QueueRunner {
 
   /** Listener errors are logged and never stop the queue. */
   private emitRun(s: RunState): void {
+    if (s.status === "done" || s.status === "error") this.unfinished.delete(runId(s.clipId, s.model));
     for (const cb of this.runListeners) {
       try {
         cb({ ...s });
