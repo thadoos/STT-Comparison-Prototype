@@ -107,6 +107,7 @@ function makeRunner(opts: {
   confirm?: (id: ModelId) => boolean;
   settings?: Partial<Settings>;
   now?: () => number;
+  backend?: "webgpu" | "wasm";
 } = {}): Harness {
   const engine = new FakeEngine();
   const confirms: ModelId[] = [];
@@ -116,6 +117,7 @@ function makeRunner(opts: {
     engine,
     sessionId: "s1",
     device: () => device,
+    backend: () => opts.backend ?? "wasm",
     settings: () => settings,
     isRecording: () => recording.value,
     isCached: async (id) => (opts.cached ? opts.cached(id) : false),
@@ -589,5 +591,15 @@ describe("QueueRunner", () => {
     await runToIdle(h.runner);
     expect(measured(await entries())).toHaveLength(2);
     expect(await getInProgress()).toBeNull();
+  });
+
+  it("a pre-load marker on a webgpu device records webgpu", async () => {
+    const h = makeRunner({ backend: "webgpu" });
+    h.runner.enqueue(c1, [TINY]);
+    const seen: (string | null)[] = [];
+    h.engine.onLoad = async () => void seen.push((await getInProgress())?.backend ?? null);
+    await runToIdle(h.runner);
+    expect(h.engine.backend).toBe("wasm"); // the fake loads on wasm; the marker predates the load
+    expect(seen).toEqual(["webgpu"]);
   });
 });

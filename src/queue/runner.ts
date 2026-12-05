@@ -31,6 +31,8 @@ export interface QueueRunnerOptions {
   engine: ReplayEngine;
   sessionId: string;
   device: () => DeviceInfo;
+  /** Backend detected at startup; used for the in-progress marker before the engine has loaded a model. */
+  backend: () => "webgpu" | "wasm";
   settings: () => Settings;
   isRecording: () => boolean;
   isCached: (id: ModelId) => Promise<boolean>;
@@ -267,7 +269,7 @@ export class QueueRunner {
       batchId: ctx.batchId,
       order: ctx.order,
       clipIndex: ctx.clipIndex,
-      backend: this.opts.engine.backend ?? "wasm",
+      backend: this.opts.engine.backend ?? this.opts.backend(),
       startedAt: new Date().toISOString(),
       revision: ctx.modelVersion,
     });
