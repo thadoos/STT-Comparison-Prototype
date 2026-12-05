@@ -15,7 +15,7 @@ export interface SttEngine {
   /** Load the model, check support. */
   init(opts?: object): Promise<void>;
   /** Replay engines. */
-  transcribe?(audio: Float32Array): Promise<void>;
+  transcribe?(audio: Float32Array, opts?: object): Promise<unknown>;
   /** Live-only engines. */
   start?(): Promise<void>;
   stop(): Promise<void>;

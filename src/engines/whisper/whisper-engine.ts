@@ -4,7 +4,7 @@ import { getEntry, selectDtype } from "../../models/catalogue";
 import type { ModelId } from "../../types";
 import type { SttEngine, SttEvent } from "../types";
 import { whisperGenerateOptions } from "./options";
-import type { MainToWorker, WhisperDevice, WorkerToMain } from "./protocol";
+import { OOM_PATTERN, type MainToWorker, type WhisperDevice, type WorkerToMain } from "./protocol";
 
 export type EngineErrorKind = NonNullable<LogEntry["error"]>["kind"];
 
@@ -44,8 +44,6 @@ interface Pending {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-const SAMPLE_RATE = 16000;
-
 export class WhisperEngine implements SttEngine {
   readonly id = "whisper-local";
   readonly label = "Whisper (local)";
@@ -69,6 +67,11 @@ export class WhisperEngine implements SttEngine {
     await this.load(opts.modelId, opts.onProgress);
   }
 
+  /**
+   * Loads `id`, disposing any other loaded model first. `loadMs` is measured inside the worker
+   * (pipeline creation: download or cache read plus session creation) and excludes worker boot.
+   * Resolves `{ loadMs: 0 }` when `id` is already loaded.
+   */
   async load(id: ModelId, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }> {
     return this.exclusive(async () => {
       if (this.loadedModel === id) return { loadMs: 0 };
@@ -82,7 +85,7 @@ export class WhisperEngine implements SttEngine {
       const threads = device === "wasm" ? wasmThreads() : null;
       const files = new Map<string, { loaded: number; total: number }>();
       // The worker disposes any loaded pipeline before loading the new one.
-      this.loadedModel = null;
+      this.clearModel();
       const { loadMs } = await this.request<{ loadMs: number }>(
         {
           type: "load",
@@ -119,21 +122,20 @@ export class WhisperEngine implements SttEngine {
     });
   }
 
-  transcribe(audio: Float32Array, opts: TranscribeOptions): Promise<TranscribeResult>;
-  /** SttEngine form: duration from the 16 kHz length, timeout max(60 s, 30 x duration). */
-  transcribe(audio: Float32Array): Promise<void>;
-  async transcribe(audio: Float32Array, opts?: TranscribeOptions): Promise<TranscribeResult | void> {
+  /** The caller's array is not modified: a private copy is transferred to the worker. */
+  async transcribe(audio: Float32Array, opts: TranscribeOptions): Promise<TranscribeResult> {
     return this.exclusive(async () => {
       const model = this.loadedModel;
       if (!model) throw new EngineError("other", "No model loaded");
-      const durationMs = opts?.durationMs ?? (audio.length / SAMPLE_RATE) * 1000;
-      const timeoutMs = opts?.timeoutMs ?? Math.max(60000, 30 * durationMs);
+      if (audio.length === 0) throw new EngineError("other", "Empty audio");
+      const { durationMs, timeoutMs } = opts;
       const options = whisperGenerateOptions(model, durationMs);
+      const copy = audio.slice();
       let firstTextMs: number | null = null;
       let t0 = 0;
       try {
         const result = await this.request<{ text: string; generateMs: number }>(
-          { type: "transcribe", reqId: this.nextReqId++, audio, options },
+          { type: "transcribe", reqId: this.nextReqId++, audio: copy, options },
           (msg, resolve) => {
             const tMs = performance.now() - t0;
             if (msg.type === "token") {
@@ -143,7 +145,7 @@ export class WhisperEngine implements SttEngine {
               resolve({ text: msg.text, generateMs: msg.generateMs });
             }
           },
-          { timeoutMs, transfer: [audio.buffer as ArrayBuffer], beforePost: () => (t0 = performance.now()) },
+          { timeoutMs, transfer: [copy.buffer], beforePost: () => (t0 = performance.now()) },
         );
         const processingMs = performance.now() - t0;
         this.emit({ type: "final", text: result.text, tMs: processingMs });
@@ -159,13 +161,13 @@ export class WhisperEngine implements SttEngine {
   async unload(): Promise<void> {
     return this.exclusive(async () => {
       if (!this.worker) {
-        this.loadedModel = null;
+        this.clearModel();
         return;
       }
       await this.request<void>({ type: "dispose", reqId: this.nextReqId++ }, (msg, resolve) => {
         if (msg.type === "disposed") resolve();
       });
-      this.loadedModel = null;
+      this.clearModel();
     });
   }
 
@@ -187,7 +189,7 @@ export class WhisperEngine implements SttEngine {
     this.failPending(new EngineError("other", "Disposed"));
     this.worker?.terminate();
     this.worker = null;
-    this.loadedModel = null;
+    this.clearModel();
     this.listeners.clear();
   }
 
@@ -196,7 +198,7 @@ export class WhisperEngine implements SttEngine {
   }
 
   private async exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.busy) throw new Error("WhisperEngine is busy: only one request may run at a time");
+    if (this.busy) throw new EngineError("other", "WhisperEngine is busy: only one request may run at a time");
     this.busy = true;
     try {
       return await fn();
@@ -213,19 +215,30 @@ export class WhisperEngine implements SttEngine {
     const onCrash = (e: Event) => {
       if (worker !== this.worker) return;
       const message = e instanceof ErrorEvent && e.message ? e.message : `Worker ${e.type}`;
-      this.resetWorker(new EngineError("crash", message));
+      this.resetWorker(new EngineError(OOM_PATTERN.test(message) ? "oom" : "crash", message));
     };
     worker.onerror = onCrash;
     worker.onmessageerror = onCrash;
     return worker;
   }
 
-  /** Terminates and recreates the worker; the loaded model is lost. */
+  /**
+   * Terminates the worker and fails any pending request; the loaded model is lost.
+   * A fresh worker is spawned lazily by the next request, so a worker that fails at startup
+   * cannot cause a respawn loop.
+   */
   private resetWorker(err: EngineError): void {
     this.worker?.terminate();
-    this.worker = this.spawn();
-    this.loadedModel = null;
+    this.worker = null;
+    this.clearModel();
     this.failPending(err);
+  }
+
+  private clearModel(): void {
+    this.loadedModel = null;
+    this.backend = null;
+    this.dtype = null;
+    this.threads = null;
   }
 
   private failPending(err: EngineError): void {

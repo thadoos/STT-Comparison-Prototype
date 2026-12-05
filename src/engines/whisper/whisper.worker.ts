@@ -7,23 +7,30 @@ import {
   type ProgressInfo,
 } from "@huggingface/transformers";
 import type { WhisperTokenizer } from "@huggingface/transformers";
-import type {
-  DisposeRequest,
-  LoadRequest,
-  MainToWorker,
-  TranscribeRequest,
-  WorkerErrorKind,
-  WorkerToMain,
+// Self-hosted ONNX Runtime files. transformers.js imports `onnxruntime-web/webgpu`, whose bundle
+// loads the asyncify variant; transformers.js would otherwise fetch these from jsDelivr.
+import ortWasmMjsUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url";
+import ortWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
+import {
+  OOM_PATTERN,
+  type DisposeRequest,
+  type LoadRequest,
+  type MainToWorker,
+  type TranscribeRequest,
+  type WorkerErrorKind,
+  type WorkerToMain,
 } from "./protocol";
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
-const OOM_PATTERN = /out of memory|OOM|allocation|Failed to allocate|device (was )?lost/i;
 const UNSUPPORTED_PATTERN = /WebGPU|WebAssembly|not supported/i;
 
 let pipe: AutomaticSpeechRecognitionPipeline | null = null;
 
 env.allowLocalModels = false;
+if (env.backends.onnx.wasm) {
+  env.backends.onnx.wasm.wasmPaths = { mjs: ortWasmMjsUrl, wasm: ortWasmUrl };
+}
 
 function post(msg: WorkerToMain, transfer: Transferable[] = []): void {
   ctx.postMessage(msg, transfer);

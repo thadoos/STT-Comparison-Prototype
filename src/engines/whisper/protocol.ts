@@ -1,5 +1,8 @@
 import type { ModelId } from "../../types";
 
+/** Messages identifying out-of-memory, allocation failure or WebGPU device loss. */
+export const OOM_PATTERN = /out of memory|OOM|allocation|Failed to allocate|device (was )?lost/i;
+
 export type WhisperDevice = "webgpu" | "wasm";
 
 /** Error kinds the worker can identify itself. Timeouts and crashes are detected on the main thread. */
