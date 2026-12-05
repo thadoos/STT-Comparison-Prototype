@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { CATALOGUE, getEntry, requiredFiles, selectDtype } from "../../src/models/catalogue";
+
+describe("selectDtype", () => {
+  it("uses fp32 encoder and q4 decoder for base on webgpu", () => {
+    expect(selectDtype("whisper-base.en", "webgpu", false)).toEqual({ encoder_model: "fp32", decoder_model_merged: "q4" });
+  });
+  it("picks the turbo encoder by shader-f16 support", () => {
+    expect(selectDtype("whisper-large-v3-turbo", "webgpu", true).encoder_model).toBe("fp16");
+    expect(selectDtype("whisper-large-v3-turbo", "webgpu", false).encoder_model).toBe("q4");
+    expect(selectDtype("whisper-medium.en", "webgpu", true).encoder_model).toBe("fp16");
+  });
+  it("uses q8 everywhere on wasm", () => {
+    for (const e of CATALOGUE) {
+      for (const f of [true, false]) {
+        expect(selectDtype(e.id, "wasm", f)).toEqual({ encoder_model: "q8", decoder_model_merged: "q8" });
+      }
+    }
+  });
+});
+
+describe("requiredFiles", () => {
+  it("maps q8 to the _quantized suffix", () => {
+    const files = requiredFiles("whisper-tiny.en", { encoder_model: "q8", decoder_model_merged: "q8" });
+    expect(files).toContain("onnx/encoder_model_quantized.onnx");
+    expect(files).toContain("onnx/decoder_model_merged_quantized.onnx");
+    expect(files).toContain("config.json");
+    expect(files).toContain("tokenizer_config.json");
+  });
+  it("maps other suffixes", () => {
+    const files = requiredFiles("whisper-medium.en", { encoder_model: "fp16", decoder_model_merged: "q4" });
+    expect(files).toContain("onnx/encoder_model_fp16.onnx");
+    expect(files).toContain("onnx/decoder_model_merged_q4.onnx");
+  });
+  it("adds external data only for the turbo fp32 encoder", () => {
+    const fp32 = requiredFiles("whisper-large-v3-turbo", { encoder_model: "fp32", decoder_model_merged: "q4" });
+    expect(fp32).toContain("onnx/encoder_model.onnx_data");
+    const fp16 = requiredFiles("whisper-large-v3-turbo", { encoder_model: "fp16", decoder_model_merged: "q4" });
+    expect(fp16).not.toContain("onnx/encoder_model.onnx_data");
+    const other = requiredFiles("whisper-base.en", { encoder_model: "fp32", decoder_model_merged: "q4" });
+    expect(other).not.toContain("onnx/encoder_model.onnx_data");
+  });
+});
+
+describe("CATALOGUE", () => {
+  it("pins a 40-hex revision for every Whisper entry", () => {
+    for (const e of CATALOGUE.filter((x) => x.engine === "whisper-local")) {
+      expect(e.revision).toMatch(/^[0-9a-f]{40}$/);
+      expect(e.repo).toBeTruthy();
+    }
+  });
+  it("sets turbo generate options", () => {
+    expect(getEntry("whisper-large-v3-turbo").generate).toEqual({ language: "en", task: "transcribe" });
+  });
+  it("marks web speech as live-only without a size", () => {
+    const e = getEntry("web-speech");
+    expect(e.mode).toBe("live-only");
+    expect(e.approxSizeMb).toBeNull();
+  });
+});

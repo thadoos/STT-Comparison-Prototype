@@ -1,0 +1,24 @@
+export interface SttEvent {
+  type: "interim" | "final" | "error" | "status";
+  text?: string;
+  /** Milliseconds since the run started (performance.now based). */
+  tMs: number;
+  meta?: object;
+}
+
+export interface SttEngine {
+  /** e.g. "whisper-local", "web-speech" */
+  id: string;
+  label: string;
+  /** Replay engines accept saved audio. */
+  mode: "replay" | "live-only";
+  /** Load the model, check support. */
+  init(opts?: object): Promise<void>;
+  /** Replay engines. */
+  transcribe?(audio: Float32Array): Promise<void>;
+  /** Live-only engines. */
+  start?(): Promise<void>;
+  stop(): Promise<void>;
+  on(event: "interim" | "final" | "error" | "status", cb: (e: SttEvent) => void): void;
+  dispose(): void;
+}
