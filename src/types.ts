@@ -5,6 +5,14 @@ export type ModelId =
   | "whisper-medium.en"
   | "whisper-large-v3-turbo"
   | "web-speech";
+export const MODEL_IDS: readonly ModelId[] = [
+  "whisper-tiny.en",
+  "whisper-base.en",
+  "whisper-small.en",
+  "whisper-medium.en",
+  "whisper-large-v3-turbo",
+  "web-speech",
+];
 export type Condition = "normal" | "simulated-mild" | "simulated-moderate" | "simulated-severe" | "noisy";
 export type ClipType = "command" | "sentence" | "free-speech";
 export interface ClipTags { condition: Condition; type: ClipType; note: string }

@@ -1,27 +1,44 @@
-import { DEFAULT_SETTINGS, type ModelId, type Settings } from "../types";
+import { DEFAULT_SETTINGS, MODEL_IDS, type ConstraintChoice, type ModelId, type Settings } from "../types";
 
 const KEY = "stt-compare.settings";
-const MODEL_IDS: readonly ModelId[] = [
-  "whisper-tiny.en", "whisper-base.en", "whisper-small.en", "whisper-medium.en", "whisper-large-v3-turbo", "web-speech",
-];
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function choice(v: unknown, fallback: ConstraintChoice): ConstraintChoice {
+  return v === "default" || v === "on" || v === "off" ? v : fallback;
+}
+
+function num(v: unknown, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+}
 
 export function loadSettings(): Settings {
-  let parsed: Partial<Settings> = {};
+  let parsed: unknown = null;
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) parsed = JSON.parse(raw) as Partial<Settings>;
+    if (raw) parsed = JSON.parse(raw);
   } catch {
-    parsed = {};
+    parsed = null;
   }
-  const merged: Settings = {
-    ...DEFAULT_SETTINGS,
-    ...parsed,
-    capture: { ...DEFAULT_SETTINGS.capture, ...(parsed.capture ?? {}) },
+  const d = DEFAULT_SETTINGS;
+  if (!isRecord(parsed)) return { ...d, capture: { ...d.capture }, selectedModels: [...d.selectedModels] };
+  const cap = isRecord(parsed.capture) ? parsed.capture : {};
+  return {
+    capture: {
+      echoCancellation: choice(cap.echoCancellation, d.capture.echoCancellation),
+      noiseSuppression: choice(cap.noiseSuppression, d.capture.noiseSuppression),
+      autoGainControl: choice(cap.autoGainControl, d.capture.autoGainControl),
+    },
+    selectedModels: Array.isArray(parsed.selectedModels)
+      ? parsed.selectedModels.filter((m): m is ModelId => MODEL_IDS.includes(m as ModelId))
+      : [...d.selectedModels],
+    unloadAfterBatch: typeof parsed.unloadAfterBatch === "boolean" ? parsed.unloadAfterBatch : d.unloadAfterBatch,
+    timeoutMinMs: num(parsed.timeoutMinMs, d.timeoutMinMs),
+    timeoutMultiplier: num(parsed.timeoutMultiplier, d.timeoutMultiplier),
+    webSpeechLang: typeof parsed.webSpeechLang === "string" ? parsed.webSpeechLang : d.webSpeechLang,
   };
-  merged.selectedModels = Array.isArray(parsed.selectedModels)
-    ? parsed.selectedModels.filter((m): m is ModelId => MODEL_IDS.includes(m))
-    : DEFAULT_SETTINGS.selectedModels;
-  return merged;
 }
 
 export function saveSettings(s: Settings): void {
