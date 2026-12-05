@@ -54,3 +54,18 @@ export interface LogEntry {
   error: null | { kind: "crash" | "oom" | "timeout" | "unsupported" | "other"; message: string };
   versions: { app: string; transformers: string; model: string; normaliser: string };
 }
+
+const CONDITIONS: readonly string[] = ["normal", "simulated-mild", "simulated-moderate", "simulated-severe", "noisy"];
+const CLIP_TYPES: readonly string[] = ["command", "sentence", "free-speech"];
+
+export function isValidTags(t: unknown): t is ClipTags {
+  if (typeof t !== "object" || t === null) return false;
+  const o = t as Record<string, unknown>;
+  return (
+    typeof o.condition === "string" &&
+    CONDITIONS.includes(o.condition) &&
+    typeof o.type === "string" &&
+    CLIP_TYPES.includes(o.type) &&
+    typeof o.note === "string"
+  );
+}

@@ -1,0 +1,133 @@
+import { openDB, type DBSchema, type IDBPDatabase } from "idb";
+import { buildEntry } from "../log/entry";
+import type { DeviceInfo, LogEntry } from "../log/schema";
+import type { Clip, ModelId } from "../types";
+
+export interface InProgress {
+  sessionId: string;
+  clipId: string;
+  model: ModelId;
+  batchId: string;
+  order: number;
+  clipIndex: number;
+  backend: "webgpu" | "wasm";
+  startedAt: string;
+  revision?: string;
+}
+
+interface SttDb extends DBSchema {
+  clips: { key: string; value: Clip; indexes: { sessionId: string } };
+  entries: { key: number; value: LogEntry; indexes: { clipId: string } };
+  meta: { key: string; value: unknown };
+}
+
+const IN_PROGRESS_KEY = "inProgress";
+let dbPromise: Promise<IDBPDatabase<SttDb>> | null = null;
+
+export function openDb(): Promise<IDBPDatabase<SttDb>> {
+  dbPromise ??= openDB<SttDb>("stt-compare", 1, {
+    upgrade(db) {
+      db.createObjectStore("clips", { keyPath: "id" }).createIndex("sessionId", "sessionId");
+      db.createObjectStore("entries", { autoIncrement: true }).createIndex("clipId", "clipId");
+      db.createObjectStore("meta");
+    },
+  });
+  return dbPromise;
+}
+
+export async function putClip(c: Clip): Promise<void> {
+  await (await openDb()).put("clips", c);
+}
+
+export async function getClip(id: string): Promise<Clip | undefined> {
+  return (await openDb()).get("clips", id);
+}
+
+export async function listClips(): Promise<Clip[]> {
+  const clips = await (await openDb()).getAll("clips");
+  return clips.sort((a, b) => a.index - b.index);
+}
+
+export async function deleteClip(id: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(["clips", "entries"], "readwrite");
+  const keys = await tx.objectStore("entries").index("clipId").getAllKeys(id);
+  for (const k of keys) await tx.objectStore("entries").delete(k);
+  await tx.objectStore("clips").delete(id);
+  await tx.done;
+}
+
+export async function addEntry(e: LogEntry): Promise<number> {
+  return (await openDb()).add("entries", e);
+}
+
+export async function putEntry(key: number, e: LogEntry): Promise<void> {
+  await (await openDb()).put("entries", e, key);
+}
+
+export async function listEntries(): Promise<{ key: number; entry: LogEntry }[]> {
+  const db = await openDb();
+  const tx = db.transaction("entries", "readonly");
+  const out: { key: number; entry: LogEntry }[] = [];
+  let cursor = await tx.store.openCursor();
+  while (cursor) {
+    out.push({ key: cursor.key, entry: cursor.value });
+    cursor = await cursor.continue();
+  }
+  return out;
+}
+
+export async function clearAll(): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(["clips", "entries", "meta"], "readwrite");
+  await Promise.all([tx.objectStore("clips").clear(), tx.objectStore("entries").clear(), tx.objectStore("meta").clear()]);
+  await tx.done;
+}
+
+export async function setInProgress(m: InProgress | null): Promise<void> {
+  const db = await openDb();
+  if (m === null) await db.delete("meta", IN_PROGRESS_KEY);
+  else await db.put("meta", m, IN_PROGRESS_KEY);
+}
+
+export async function getInProgress(): Promise<InProgress | null> {
+  const v = await (await openDb()).get("meta", IN_PROGRESS_KEY);
+  return (v as InProgress | undefined) ?? null;
+}
+
+export async function recoverCrash(device: DeviceInfo): Promise<LogEntry | null> {
+  const marker = await getInProgress();
+  if (!marker) return null;
+  const clip = await getClip(marker.clipId);
+  if (!clip) {
+    await setInProgress(null);
+    return null;
+  }
+  const entry = buildEntry({
+    sessionId: marker.sessionId,
+    clip,
+    model: marker.model,
+    engine: "whisper-local",
+    backend: marker.backend,
+    backendDetail: { dtype: null, threads: null, crossOriginIsolated: false, processing: null },
+    mode: "replay",
+    device,
+    run: {
+      batchId: marker.batchId,
+      order: marker.order,
+      clipIndex: marker.clipIndex,
+      warmup: false,
+      concurrentRecording: false,
+      timestamp: marker.startedAt,
+    },
+    events: [],
+    finalText: "",
+    timings: { firstTextMs: null, processingMs: null, generateMs: null, modelLoadMs: null, modelLoad: "none" },
+    output: { interimCount: 0, revisions: 0, confidence: null, suspectEmpty: false },
+    error: { kind: "crash", message: "Page closed or crashed during this run (likely out of memory)" },
+    modelVersion: marker.revision ?? "",
+  });
+  await addEntry(entry);
+  await setInProgress(null);
+  return entry;
+}
