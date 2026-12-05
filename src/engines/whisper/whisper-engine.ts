@@ -34,6 +34,9 @@ export interface TranscribeResult {
   firstTextMs: number;
 }
 
+/** A model load (download included) that has not finished after this long is abandoned. */
+export const LOAD_TIMEOUT_MS = 10 * 60 * 1000;
+
 type EventType = SttEvent["type"];
 type Listener = (e: SttEvent) => void;
 
@@ -113,6 +116,7 @@ export class WhisperEngine implements SttEngine {
             resolve({ loadMs: msg.loadMs });
           }
         },
+        { timeoutMs: LOAD_TIMEOUT_MS, timeoutMessage: `Model did not load within ${LOAD_TIMEOUT_MS / 60000} minutes` },
       );
       this.loadedModel = id;
       this.backend = device;
@@ -252,7 +256,7 @@ export class WhisperEngine implements SttEngine {
   private request<T>(
     msg: MainToWorker,
     handle: (msg: WorkerToMain, resolve: (value: T) => void) => void,
-    opts: { timeoutMs?: number; transfer?: Transferable[]; beforePost?: () => void } = {},
+    opts: { timeoutMs?: number; timeoutMessage?: string; transfer?: Transferable[]; beforePost?: () => void } = {},
   ): Promise<T> {
     this.worker ??= this.spawn();
     const worker = this.worker;
@@ -283,9 +287,8 @@ export class WhisperEngine implements SttEngine {
       this.pending = pending;
       if (opts.timeoutMs !== undefined) {
         const timeoutMs = opts.timeoutMs;
-        pending.timer = setTimeout(() => {
-          this.resetWorker(new EngineError("timeout", `No result after ${Math.round(timeoutMs)} ms`));
-        }, timeoutMs);
+        const message = opts.timeoutMessage ?? `No result after ${Math.round(timeoutMs)} ms`;
+        pending.timer = setTimeout(() => this.resetWorker(new EngineError("timeout", message)), timeoutMs);
       }
       opts.beforePost?.();
       worker.postMessage(msg, opts.transfer ?? []);
