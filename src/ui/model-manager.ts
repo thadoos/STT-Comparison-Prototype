@@ -24,7 +24,7 @@ export interface ModelManager {
   isCached(id: ModelId): Promise<boolean>;
   /** Asks for persistent storage once, on the first download. */
   ensurePersistence(): Promise<void>;
-  /** Starts the runner, or defers it until a download from the models panel finishes. */
+  /** Starts the runner, or defers it until a download or deletion from the models panel finishes. */
   startRunner(): void;
   blockedReason(): string | null;
   download(id: ModelId): Promise<void>;
@@ -39,7 +39,8 @@ function errorText(err: unknown): string {
 /** Model manager actions (spec section 10) and cache state in the store. */
 export function createModelManager(deps: ModelManagerDeps): ModelManager {
   const { store, engine, announce } = deps;
-  let panelDownload: ModelId | null = null;
+  /** Why model actions and the runner are held: a panel download or deletion in progress. */
+  let lock: string | null = null;
   let startWhenFree = false;
   let persistenceRequested = false;
 
@@ -50,6 +51,27 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
 
   function setDownloading(id: ModelId, value: number | null): void {
     store.set((s) => ({ modelStates: { ...s.modelStates, [id]: { ...s.modelStates[id], downloading: value } } }));
+  }
+
+  /**
+   * Runs a panel download or deletion while holding the lock, so the runner cannot start
+   * meanwhile; a deferred start runs once the lock is released.
+   */
+  async function withLock(reason: string, fn: () => Promise<void>): Promise<void> {
+    lock = reason;
+    try {
+      await fn();
+    } finally {
+      lock = null;
+      try {
+        await manager.refresh();
+      } finally {
+        if (startWhenFree) {
+          startWhenFree = false;
+          deps.runner().start();
+        }
+      }
+    }
   }
 
   /** A model deleted from the cache must not stay loaded, or its next load would not be cold. */
@@ -81,44 +103,38 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
     },
 
     startRunner() {
-      if (panelDownload !== null) startWhenFree = true;
+      if (lock !== null) startWhenFree = true;
       else deps.runner().start();
     },
 
     blockedReason() {
       if (deps.runner().isRunning) return "Models cannot be downloaded or deleted while the queue is running.";
-      if (panelDownload !== null) return `${getEntry(panelDownload).label} is downloading.`;
-      return null;
+      return lock;
     },
 
     async download(id) {
       if (manager.blockedReason() !== null) return;
       const label = getEntry(id).label;
-      panelDownload = id;
-      setDownloading(id, 0);
-      announce(`Downloading ${label}.`);
-      try {
-        await manager.ensurePersistence();
-        let last = 0;
-        await engine.load(id, (loaded, total) => {
-          const p = total > 0 ? Math.min(1, loaded / total) : 0;
-          if (p - last < PROGRESS_STEP && p < 1) return;
-          last = p;
-          setDownloading(id, p);
-        });
-        await engine.unload();
-        announce(`${label} downloaded.`);
-      } catch (err) {
-        announce(`${label} could not be downloaded. ${errorText(err)}`);
-      } finally {
-        panelDownload = null;
-        setDownloading(id, null);
-        await manager.refresh();
-        if (startWhenFree) {
-          startWhenFree = false;
-          deps.runner().start();
+      await withLock(`${label} is downloading.`, async () => {
+        setDownloading(id, 0);
+        announce(`Downloading ${label}.`);
+        try {
+          await manager.ensurePersistence();
+          let last = 0;
+          await engine.load(id, (loaded, total) => {
+            const p = total > 0 ? Math.min(1, loaded / total) : 0;
+            if (p - last < PROGRESS_STEP && p < 1) return;
+            last = p;
+            setDownloading(id, p);
+          });
+          await engine.unload();
+          announce(`${label} downloaded.`);
+        } catch (err) {
+          announce(`${label} could not be downloaded. ${errorText(err)}`);
+        } finally {
+          setDownloading(id, null);
         }
-      }
+      });
     },
 
     async remove(id) {
@@ -132,14 +148,15 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
       );
       // The queue may have started while the dialog was open.
       if (!ok || manager.blockedReason() !== null) return;
-      try {
-        await deleteModel(id);
-        await unloadIf((m) => m === id);
-        announce(`${label} deleted.`);
-      } catch (err) {
-        announce(`${label} could not be deleted. ${errorText(err)}`);
-      }
-      await manager.refresh();
+      await withLock(`${label} is being deleted.`, async () => {
+        try {
+          await deleteModel(id);
+          await unloadIf((m) => m === id);
+          announce(`${label} deleted.`);
+        } catch (err) {
+          announce(`${label} could not be deleted. ${errorText(err)}`);
+        }
+      });
     },
 
     async removeAll() {
@@ -151,14 +168,15 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
         { danger: true },
       );
       if (!ok || manager.blockedReason() !== null) return;
-      try {
-        await deleteAllModels();
-        await unloadIf(() => true);
-        announce("All models deleted.");
-      } catch (err) {
-        announce(`Models could not be deleted. ${errorText(err)}`);
-      }
-      await manager.refresh();
+      await withLock("Models are being deleted.", async () => {
+        try {
+          await deleteAllModels();
+          await unloadIf(() => true);
+          announce("All models deleted.");
+        } catch (err) {
+          announce(`Models could not be deleted. ${errorText(err)}`);
+        }
+      });
     },
   };
   return manager;
