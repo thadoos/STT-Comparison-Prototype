@@ -2,12 +2,14 @@ import { decodeWav } from "../audio/wav";
 import type { SttEvent } from "../engines/types";
 import { EngineError, type TranscribeOptions, type TranscribeResult } from "../engines/whisper/whisper-engine";
 import { buildEntry, WARMUP_AUDIO } from "../log/entry";
-import type { DeviceInfo, LogEntry } from "../log/schema";
+import { DOWNLOAD_DECLINED, type DeviceInfo, type LogEntry } from "../log/schema";
 import { getEntry } from "../models/catalogue";
 import * as db from "../store/db";
 import type { InProgress, RunPhase } from "../store/db";
 import type { Clip, ModelId, Settings } from "../types";
 import { planBatch, type PendingRun } from "./order";
+
+export { DOWNLOAD_DECLINED };
 
 /** The surface of `WhisperEngine` the runner drives. */
 export interface ReplayEngine {
@@ -225,7 +227,7 @@ export class QueueRunner {
     if (this.mustLoad(model)) {
       const cached = await this.opts.isCached(model);
       if (!cached && !(await this.opts.confirmDownload(model))) {
-        await this.failRemaining(mc, clipIds, 0, { kind: "other", message: "Download declined" });
+        await this.failRemaining(mc, clipIds, 0, { kind: "other", message: DOWNLOAD_DECLINED });
         return;
       }
     }

@@ -60,7 +60,7 @@ export function createSummaryPanel(store: Store<AppState>): Panel {
     h(
       "p",
       { class: "muted" },
-      "Medians over completed runs. Warm-up runs and runs made while recording are excluded. Failure rate counts runs with an error.",
+      "Medians over completed runs. Warm-up runs, runs made while recording and declined downloads are excluded. Failure rate counts runs with an error.",
     ),
     h("div", { class: "field" }, h("label", { for: filterId }, "Condition"), filter),
     content,

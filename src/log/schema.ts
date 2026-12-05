@@ -55,6 +55,13 @@ export interface LogEntry {
   versions: { app: string; transformers: string; onnxruntime: string; model: string; normaliser: string };
 }
 
+/** Error message of runs whose model download the tester declined: not a model failure. */
+export const DOWNLOAD_DECLINED = "Download declined";
+
+export function isDownloadDeclined(e: Pick<LogEntry, "error">): boolean {
+  return e.error?.kind === "other" && e.error.message === DOWNLOAD_DECLINED;
+}
+
 const CONDITIONS: readonly string[] = ["normal", "simulated-mild", "simulated-moderate", "simulated-severe", "noisy"];
 const CLIP_TYPES: readonly string[] = ["command", "sentence", "free-speech"];
 

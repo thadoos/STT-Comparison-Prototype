@@ -1,4 +1,4 @@
-import type { LogEntry } from "../log/schema";
+import { isDownloadDeclined, type LogEntry } from "../log/schema";
 import type { Condition, ModelId } from "../types";
 import { median } from "./accuracy";
 
@@ -19,7 +19,8 @@ function nums(entries: LogEntry[], pick: (e: LogEntry) => number | null): number
 export function summarise(entries: LogEntry[], condition?: Condition): ModelSummary[] {
   const groups = new Map<ModelId, LogEntry[]>();
   for (const e of entries) {
-    if (e.run.warmup || e.run.concurrentRecording) continue;
+    // Declined downloads stay in the log but are not runs of the model.
+    if (e.run.warmup || e.run.concurrentRecording || isDownloadDeclined(e)) continue;
     if (condition !== undefined && e.tags.condition !== condition) continue;
     const g = groups.get(e.model);
     if (g) g.push(e);

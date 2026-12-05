@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { summarise } from "../../src/metrics/summary";
 import type { LogEntry } from "../../src/log/schema";
+import { DOWNLOAD_DECLINED } from "../../src/queue/runner";
 import type { Condition, ModelId } from "../../src/types";
 
 function entry(o: {
   model?: ModelId; wer?: number | null; proc?: number | null; rtf?: number | null; first?: number | null;
-  error?: boolean; warmup?: boolean; conc?: boolean; condition?: Condition;
+  error?: boolean | NonNullable<LogEntry["error"]>; warmup?: boolean; conc?: boolean; condition?: Condition;
 }): LogEntry {
   return {
     model: o.model ?? "whisper-tiny.en",
@@ -13,7 +14,7 @@ function entry(o: {
     run: { warmup: o.warmup ?? false, concurrentRecording: o.conc ?? false },
     accuracy: { wer: o.wer ?? null },
     timings: { processingMs: o.proc ?? null, rtf: o.rtf ?? null, firstTextMs: o.first ?? null },
-    error: o.error ? { kind: "other", message: "x" } : null,
+    error: o.error === true ? { kind: "other", message: "x" } : o.error || null,
   } as unknown as LogEntry;
 }
 
@@ -39,6 +40,16 @@ describe("summarise", () => {
     ]);
     expect(s.map((m) => m.model)).toEqual(["web-speech", "whisper-base.en"]);
     expect(s[0]?.medianRtf).toBeNull();
+  });
+  it("excludes declined downloads from runs and failure rate", () => {
+    const s = summarise([
+      entry({ wer: 0, proc: 100 }),
+      entry({ error: { kind: "other", message: DOWNLOAD_DECLINED } }),
+      entry({ model: "whisper-base.en", error: { kind: "other", message: DOWNLOAD_DECLINED } }),
+    ]);
+    expect(s).toHaveLength(1);
+    expect(s[0]?.runs).toBe(1);
+    expect(s[0]?.failureRate).toBe(0);
   });
   it("filters by condition", () => {
     const s = summarise([entry({ condition: "noisy", wer: 1 }), entry({ wer: 0 })], "normal");
