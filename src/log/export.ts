@@ -102,10 +102,18 @@ export function toCsv(entries: LogEntry[]): string {
   return rows.join("\r\n") + "\r\n";
 }
 
+/** Lets spreadsheet apps detect UTF-8. Added to CSV files only; `toCsv` stays BOM-free. */
+export const CSV_BOM = "\uFEFF";
+
+/** CSV file contents: the BOM followed by `toCsv`. */
+export function toCsvFile(entries: LogEntry[]): string {
+  return CSV_BOM + toCsv(entries);
+}
+
 export async function buildZip(entries: LogEntry[], clips: Clip[]): Promise<Blob> {
   const files: Zippable = {
     "log.json": strToU8(toJson(entries)),
-    "log.csv": strToU8(toCsv(entries)),
+    "log.csv": strToU8(toCsvFile(entries)),
   };
   for (const clip of clips) {
     const name = `audio/${clipFileName(clip)}`;
@@ -121,6 +129,8 @@ export function exportFilename(sessionId: string, ext: "json" | "csv" | "zip", d
   return `stt-compare-${sessionId.slice(0, 8)}-${stamp}.${ext}`;
 }
 
+const REVOKE_DELAY_MS = 1000;
+
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -129,5 +139,6 @@ export function downloadBlob(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  // Revoking at once can cancel the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
 }

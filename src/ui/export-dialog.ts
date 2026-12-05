@@ -1,4 +1,4 @@
-import { buildZip, downloadBlob, exportFilename, toCsv, toJson } from "../log/export";
+import { buildZip, downloadBlob, exportFilename, toCsvFile, toJson } from "../log/export";
 import type { AppState, Store } from "../state/store";
 import * as db from "../store/db";
 import { choiceDialog } from "./dialog";
@@ -30,7 +30,7 @@ export async function openExport(store: Store<AppState>, announce: (message: str
     if (format === "json") {
       downloadBlob(new Blob([toJson(entries)], { type: "application/json" }), exportFilename(sessionId, "json"));
     } else if (format === "csv") {
-      downloadBlob(new Blob([toCsv(entries)], { type: "text/csv" }), exportFilename(sessionId, "csv"));
+      downloadBlob(new Blob([toCsvFile(entries)], { type: "text/csv;charset=utf-8" }), exportFilename(sessionId, "csv"));
     } else {
       announce("Preparing the ZIP file.");
       downloadBlob(await buildZip(entries, await db.listClips()), exportFilename(sessionId, "zip"));

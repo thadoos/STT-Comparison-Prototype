@@ -1,7 +1,7 @@
 import { unzipSync, strFromU8 } from "fflate";
 import { describe, expect, it } from "vitest";
 import { buildEntry } from "../../src/log/entry";
-import { buildZip, CSV_COLUMNS, exportFilename, toCsv, toJson } from "../../src/log/export";
+import { buildZip, CSV_BOM, CSV_COLUMNS, exportFilename, toCsv, toCsvFile, toJson } from "../../src/log/export";
 import type { LogEntry } from "../../src/log/schema";
 import { DEFAULT_TAGS, type Clip } from "../../src/types";
 
@@ -97,6 +97,17 @@ describe("toCsv", () => {
     leaves(entry, "", found);
     expect([...CSV_COLUMNS].sort()).toEqual(found.sort());
     expect(new Set(CSV_COLUMNS).size).toBe(CSV_COLUMNS.length);
+  });
+});
+
+describe("CSV BOM", () => {
+  it("toCsv has no BOM; toCsvFile prepends one", () => {
+    expect(toCsv([makeEntry()]).startsWith("schemaVersion,")).toBe(true);
+    expect(toCsvFile([makeEntry()])).toBe(CSV_BOM + toCsv([makeEntry()]));
+  });
+  it("log.csv in the zip starts with the UTF-8 BOM bytes", async () => {
+    const files = unzipSync(new Uint8Array(await (await buildZip([makeEntry()], [])).arrayBuffer()));
+    expect(Array.from((files["log.csv"] ?? new Uint8Array()).slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
   });
 });
 
