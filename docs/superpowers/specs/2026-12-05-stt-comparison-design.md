@@ -80,9 +80,9 @@ interface SttEngine {
   label: string;
   mode: "replay" | "live-only";     // replay engines accept saved audio
   init(opts?: object): Promise<void>;          // load model, check support
-  transcribe?(audio: Float32Array): Promise<void>;  // replay engines
+  transcribe?(audio: Float32Array, opts?: object): Promise<unknown>;  // replay engines; resolves with the result
   start?(): Promise<void>;                     // live-only engines
-  stop(): Promise<void>;
+  stop(): Promise<unknown>;          // live-only engines resolve with their gathered result
   on(event: "interim" | "final" | "error" | "status",
      cb: (e: SttEvent) => void): void;
   dispose(): void;
@@ -96,7 +96,7 @@ interface SttEvent {
 }
 ```
 
-An engine registry maps engine and model IDs to factories. Adding an engine means adding an adapter and a catalogue entry, nothing else.
+An engine registry mapping engine and model IDs to factories was planned but not built. Engines are constructed directly: the Whisper engine in `src/app.ts` and the Web Speech engine in `src/ui/recording.ts`. Adding an engine means adding an adapter, a catalogue entry and its wiring in those files.
 
 ### 7.3 Local Whisper adapter
 
@@ -187,7 +187,7 @@ One entry per clip per engine run. The schema from the requirements (`docs/requi
   "engine": "whisper-local",
   "model": "whisper-base.en",
   "backend": "webgpu | wasm | n/a",
-  "backendDetail": { "dtype": "q4", "threads": 4, "crossOriginIsolated": true, "processing": "on-device | cloud | unknown" },
+  "backendDetail": { "dtype": { "encoder_model": "fp32", "decoder_model_merged": "q4" }, "threads": null, "crossOriginIsolated": true, "processing": null },
   "mode": "replay | live-only",
   "device": { "userAgent": "...", "platform": "...", "memoryGb": 8, "cores": 8, "webgpu": true, "gpuAdapter": "...", "storagePersisted": true },
   "capture": { "echoCancellation": true, "noiseSuppression": true, "autoGainControl": true, "sampleRate": 16000, "nativeSampleRate": 48000 },
@@ -203,6 +203,8 @@ One entry per clip per engine run. The schema from the requirements (`docs/requi
   "versions": { "app": "0.1.0+a1b2c3d", "transformers": "4.3.2", "onnxruntime": "...", "model": "...", "normaliser": "..." }
 }
 ```
+
+`backendDetail.dtype` maps each model file to its precision (`null` for Web Speech). `backendDetail.threads` is the configured WASM thread count (`null` on WebGPU and for Web Speech). `backendDetail.processing` is `null` for Whisper and `on-device`, `cloud` or `unknown` for Web Speech. Warm-up entries describe the 1 s of silence (`audio.file` is empty) and have an empty `referenceText`, so their accuracy is `null`.
 
 `error` is `null` or one of `crash`, `oom`, `timeout`, `unsupported`, `other`, with a message.
 
