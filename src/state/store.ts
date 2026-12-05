@@ -75,6 +75,8 @@ export interface AppState {
   /** True while the recorder is starting or stopping. */
   micBusy: boolean;
   playingClipId: string | null;
+  /** True while the queue runner is processing batches. */
+  queueRunning: boolean;
 }
 
 export function runKey(clipId: string, model: ModelId): string {

@@ -759,3 +759,9 @@ thead th {
     margin-bottom: 0.5rem;
   }
 }
+
+.header-hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.9rem;
+}

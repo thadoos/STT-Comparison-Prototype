@@ -126,6 +126,7 @@ export class QueueRunner {
   /** Clips removed while the current batch runs. */
   private readonly cancelled = new Set<string>();
   private readonly runListeners = new Set<(s: RunState) => void>();
+  private readonly startListeners = new Set<() => void>();
   private readonly idleListeners = new Set<() => void>();
   private running = false;
   /** Set after a timeout, crash or out-of-memory error: the next run reloads the model. */
@@ -147,9 +148,10 @@ export class QueueRunner {
   }
 
   on(event: "run", cb: (s: RunState) => void): void;
-  on(event: "idle", cb: () => void): void;
-  on(event: "run" | "idle", cb: ((s: RunState) => void) | (() => void)): void {
+  on(event: "start" | "idle", cb: () => void): void;
+  on(event: "run" | "start" | "idle", cb: ((s: RunState) => void) | (() => void)): void {
     if (event === "run") this.runListeners.add(cb as (s: RunState) => void);
+    else if (event === "start") this.startListeners.add(cb as () => void);
     else this.idleListeners.add(cb as () => void);
   }
 
@@ -174,6 +176,7 @@ export class QueueRunner {
   start(): void {
     if (this.running) return;
     this.running = true;
+    this.notify(this.startListeners, "start");
     void this.loop();
   }
 
@@ -192,12 +195,16 @@ export class QueueRunner {
       this.running = false;
       this.cancelled.clear();
       this.unfinished.clear();
-      for (const cb of this.idleListeners) {
-        try {
-          cb();
-        } catch (err) {
-          console.error("Queue idle listener failed", err);
-        }
+      this.notify(this.idleListeners, "idle");
+    }
+  }
+
+  private notify(listeners: Set<() => void>, name: string): void {
+    for (const cb of listeners) {
+      try {
+        cb();
+      } catch (err) {
+        console.error(`Queue ${name} listener failed`, err);
       }
     }
   }

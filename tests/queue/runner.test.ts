@@ -438,8 +438,12 @@ describe("QueueRunner", () => {
     h.runner.enqueue(c1, [TINY, "web-speech"]);
     h.runner.enqueue(c1, [TINY]);
     let idles = 0;
+    let starts = 0;
     h.runner.on("idle", () => idles++);
+    h.runner.on("start", () => starts++);
     h.runner.start();
+    h.runner.start();
+    expect(starts).toBe(1);
     expect(h.runner.isRunning).toBe(true);
     await runToIdle(h.runner);
     expect(h.runner.isRunning).toBe(false);

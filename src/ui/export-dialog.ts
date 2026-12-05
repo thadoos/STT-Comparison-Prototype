@@ -1,11 +1,23 @@
 import { buildZip, downloadBlob, exportFilename, toCsvFile, toJson } from "../log/export";
 import type { AppState, Store } from "../state/store";
 import * as db from "../store/db";
-import { choiceDialog } from "./dialog";
+import { choiceDialog, type DialogBlock } from "./dialog";
 import { h } from "./dom";
+
+/** Shown while export is unavailable. */
+export const EXPORT_BLOCKED_REASON = "Export is available when the queue has finished running.";
+
+/** Why export is unavailable, or null. Runs in progress would be missing from the export. */
+export function exportBlockedReason(s: AppState): string | null {
+  return s.queueRunning ? EXPORT_BLOCKED_REASON : null;
+}
 
 /** Consent notice, then JSON, CSV or ZIP export of everything stored (spec section 13.2). */
 export async function openExport(store: Store<AppState>, announce: (message: string) => void): Promise<void> {
+  const block: DialogBlock = {
+    reason: () => exportBlockedReason(store.get()),
+    subscribe: (cb) => store.subscribe(cb),
+  };
   const body = h(
     "div",
     null,
@@ -22,8 +34,13 @@ export async function openExport(store: Store<AppState>, announce: (message: str
     { value: "json", label: "JSON", primary: true },
     { value: "csv", label: "CSV", primary: true },
     { value: "zip", label: "ZIP", primary: true },
-  ]);
+  ], "Cancel", block);
   if (format === null) return;
+  const why = block.reason();
+  if (why !== null) {
+    announce(why);
+    return;
+  }
   try {
     const entries = (await db.listEntries()).map((x) => x.entry);
     const sessionId = store.get().sessionId;

@@ -74,15 +74,23 @@ export interface Choice {
   danger?: boolean;
 }
 
+/** Disables a dialog's choices (not Cancel) while `reason()` is not null, showing the reason. */
+export interface DialogBlock {
+  reason(): string | null;
+  /** Calls `cb` whenever the reason may have changed; returns an unsubscribe function. */
+  subscribe(cb: () => void): () => void;
+}
+
 /**
  * Offers several actions; resolves the chosen value, or `null` on Cancel or Escape.
- * The first choice gets focus, unless it is destructive and there is a Cancel button.
+ * The first choice gets focus, unless it is destructive or blocked and there is a Cancel button.
  */
 export function choiceDialog(
   title: string,
   body: string | Node,
   choices: Choice[],
   cancelLabel: string | null = "Cancel",
+  block?: DialogBlock,
 ): Promise<string | null> {
   return new Promise((resolve) => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -118,13 +126,31 @@ export function choiceDialog(
         ...buttons,
       ),
     );
+    const reasonId = `${headingId}-reason`;
+    const reasonEl = block ? h("p", { id: reasonId, class: "muted", hidden: true }) : null;
+    const updateBlock = (): void => {
+      if (!block || !reasonEl) return;
+      const why = block.reason();
+      reasonEl.hidden = why === null;
+      reasonEl.textContent = why ?? "";
+      for (const b of buttons) {
+        b.disabled = why !== null;
+        if (why === null) b.removeAttribute("aria-describedby");
+        else b.setAttribute("aria-describedby", reasonId);
+      }
+    };
+    if (reasonEl) dialog.querySelector(".dialog-actions")?.before(reasonEl);
+    updateBlock();
+    const unsubscribe = block?.subscribe(updateBlock);
     dialog.addEventListener("close", () => {
+      unsubscribe?.();
       dialog.remove();
       opener?.focus();
       resolve(result);
     });
     document.body.append(dialog);
     dialog.showModal();
-    (choices[0]?.danger && cancel ? cancel : buttons[0])?.focus();
+    const first = buttons[0];
+    (cancel && (choices[0]?.danger || first?.disabled) ? cancel : first)?.focus();
   });
 }

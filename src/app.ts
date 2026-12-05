@@ -13,7 +13,7 @@ import { createClipActions } from "./ui/clip-actions";
 import { createClipList } from "./ui/clip-list";
 import { choiceDialog, confirmDialog } from "./ui/dialog";
 import { h } from "./ui/dom";
-import { openExport } from "./ui/export-dialog";
+import { exportBlockedReason, openExport } from "./ui/export-dialog";
 import { createMic } from "./ui/mic";
 import { createModelManager, type ModelManager } from "./ui/model-manager";
 import { createModelSelect } from "./ui/model-select";
@@ -50,6 +50,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     // Busy until start-up has finished.
     micBusy: true,
     playingClipId: null,
+    queueRunning: false,
   });
 
   const status = h("p", { class: "status-line", role: "status", "aria-live": "polite" });
@@ -125,7 +126,9 @@ export async function startApp(root: HTMLElement): Promise<void> {
       );
     }
   });
+  runner.on("start", () => store.set({ queueRunning: true }));
   runner.on("idle", () => {
+    store.set({ queueRunning: false });
     announce("All queued runs have finished.");
     void models.refresh();
   });
@@ -205,6 +208,18 @@ export async function startApp(root: HTMLElement): Promise<void> {
   const navButton = (label: string, onclick: () => void) =>
     h("button", { type: "button", class: "button button-quiet", onclick }, label);
   const clipsHeading = h("h2", { id: "clips-heading", tabindex: -1 }, "Clips");
+  const exportButton = navButton("Export", () => void openExport(store, announce));
+  const exportHint = h("p", { id: "export-hint", class: "muted header-hint", hidden: true });
+  const renderExport = (s: AppState): void => {
+    const why = exportBlockedReason(s);
+    exportButton.disabled = why !== null;
+    if (why === null) exportButton.removeAttribute("aria-describedby");
+    else exportButton.setAttribute("aria-describedby", "export-hint");
+    exportHint.hidden = why === null;
+    exportHint.textContent = why ?? "";
+  };
+  store.subscribe(renderExport);
+  renderExport(store.get());
   root.replaceChildren(
     h(
       "header",
@@ -217,8 +232,9 @@ export async function startApp(root: HTMLElement): Promise<void> {
         navButton("Settings", () => panels.settings.open()),
         navButton("Info", () => panels.info.open()),
         navButton("Summary", () => panels.summary.open()),
-        navButton("Export", () => void openExport(store, announce)),
+        exportButton,
       ),
+      exportHint,
     ),
     createModelSelect(store, toggleModel),
     createMic(store, () => recording.toggle()),
