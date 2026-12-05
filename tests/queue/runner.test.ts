@@ -40,12 +40,17 @@ class FakeEngine implements ReplayEngine {
   loads: ModelId[] = [];
   transcribeCount = 0;
   onTranscribe: Hook | null = null;
+  onLoad: ((id: ModelId) => void | Promise<void>) | null = null;
+  progressSteps: number[] = [50, 100];
+  /** Like the real engine: timeout, crash and oom reset the worker and clear the loaded model. */
+  resetOnError = false;
   private listeners = new Map<string, ((e: SttEvent) => void)[]>();
 
   async load(id: ModelId, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }> {
     this.calls.push(`load:${id}`);
     this.loads.push(id);
-    onProgress?.(50, 100);
+    if (this.onLoad) await this.onLoad(id);
+    for (const step of this.progressSteps) onProgress?.(step, 100);
     this.loadedModel = id;
     this.backend = "wasm";
     this.dtype = { encoder_model: "q8", decoder_model_merged: "q8" };
@@ -56,7 +61,18 @@ class FakeEngine implements ReplayEngine {
   async transcribe(audio: Float32Array, opts: { durationMs: number; timeoutMs: number }) {
     const n = this.transcribeCount++;
     this.calls.push(`transcribe:${this.loadedModel}:${audio.length}`);
-    if (this.onTranscribe) await this.onTranscribe({ n, model: this.loadedModel, audio, timeoutMs: opts.timeoutMs });
+    if (this.loadedModel === null) throw new EngineError("other", "No model loaded");
+    try {
+      if (this.onTranscribe) await this.onTranscribe({ n, model: this.loadedModel, audio, timeoutMs: opts.timeoutMs });
+    } catch (err) {
+      if (this.resetOnError && err instanceof EngineError && ["timeout", "crash", "oom"].includes(err.kind)) {
+        this.loadedModel = null;
+        this.backend = null;
+        this.dtype = null;
+        this.threads = null;
+      }
+      throw err;
+    }
     this.emit({ type: "interim", text: "hel", tMs: 1 });
     this.emit({ type: "interim", text: "hello", tMs: 2 });
     this.emit({ type: "final", text: "hello", tMs: 10 });
@@ -90,6 +106,7 @@ function makeRunner(opts: {
   cached?: (id: ModelId) => boolean;
   confirm?: (id: ModelId) => boolean;
   settings?: Partial<Settings>;
+  now?: () => number;
 } = {}): Harness {
   const engine = new FakeEngine();
   const confirms: ModelId[] = [];
@@ -107,6 +124,7 @@ function makeRunner(opts: {
       return opts.confirm ? opts.confirm(id) : true;
     },
     rand: () => 0.5,
+    ...(opts.now ? { now: opts.now } : {}),
   });
   const states: RunState[] = [];
   runner.on("run", (s) => states.push({ ...s }));
@@ -166,7 +184,7 @@ describe("QueueRunner", () => {
       expect(e.events.map((ev) => ev.type)).toEqual(["interim", "interim", "final"]);
       expect(e.output.interimCount).toBe(2);
     }
-    // Model order: position within the batch; clip index: position within the model's run.
+    // Model order: position within the batch; clip index: position of the clip within the batch.
     const firstModel = h.engine.loads[0];
     expect(es.filter((e) => e.model === firstModel).map((e) => [e.clipId, e.run.order, e.run.clipIndex])).toEqual([
       ["c1", 0, 0],
@@ -381,8 +399,8 @@ describe("QueueRunner", () => {
       if (n === 2) throw new EngineError("crash", "worker died");
     };
     await runToIdle(h.runner);
-    // Warm-up runs without a marker; each measured run has its own; none left after.
-    expect(markers).toEqual([null, "c1", "c2"]);
+    // The marker covers load and warm-up of the clip about to run; none is left after.
+    expect(markers).toEqual(["c1", "c1", "c2"]);
     expect(await getInProgress()).toBeNull();
   });
 
@@ -392,7 +410,7 @@ describe("QueueRunner", () => {
     await runToIdle(h.runner);
     const statuses = h.states.map((s) => s.status);
     expect(statuses[0]).toBe("queued");
-    expect(h.states.filter((s) => s.status === "loading").map((s) => s.progress)).toEqual([0, 0.5]);
+    expect(h.states.filter((s) => s.status === "loading").map((s) => s.progress)).toEqual([0, 1]);
     expect(statuses).toContain("running");
     expect(h.states.filter((s) => s.status === "running").map((s) => s.interimText)).toContain("hello");
     expect(statuses.at(-1)).toBe("done");
@@ -428,5 +446,148 @@ describe("QueueRunner", () => {
     await runToIdle(h.runner);
     const [e] = measured(await entries());
     expect(e?.referenceText).toBe("goodbye");
+  });
+
+  it("clipIndex is the clip's position within the batch across model selections", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c2, [BASE]);
+    h.runner.enqueue(c3, [TINY, BASE]);
+    await runToIdle(h.runner);
+    const es = await entries();
+    const idx = (model: ModelId) => es.filter((e) => e.model === model).map((e) => [e.clipId, e.run.warmup, e.run.clipIndex]);
+    expect(idx(TINY)).toEqual([["c1", true, 0], ["c1", false, 0], ["c3", false, 2]]);
+    expect(idx(BASE)).toEqual([["c2", true, 1], ["c2", false, 1], ["c3", false, 2]]);
+  });
+
+  it("marker during load and warm-up records the clip about to run", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c2, [TINY]);
+    const seen: (string | null)[] = [];
+    h.engine.onLoad = async () => void seen.push((await getInProgress())?.clipId ?? null);
+    await runToIdle(h.runner);
+    expect(seen).toEqual(["c2"]);
+    const m = await getInProgress();
+    expect(m).toBeNull();
+  });
+
+  it("remove() during a running batch skips that clip's remaining runs", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY, BASE]);
+    h.runner.enqueue(c2, [TINY, BASE]);
+    h.runner.enqueue(c3, [TINY, BASE]);
+    h.engine.onTranscribe = ({ n }) => {
+      if (n === 1) h.runner.remove("c2"); // during the first measured run (c1)
+    };
+    await runToIdle(h.runner);
+    const es = measured(await entries());
+    expect(es.map((e) => `${e.model}:${e.clipId}`)).toEqual([
+      `${TINY}:c1`, `${TINY}:c3`, `${BASE}:c1`, `${BASE}:c3`,
+    ]);
+    // Loading the next model does not announce the removed clip.
+    expect(h.states.some((s) => s.clipId === "c2" && s.model === BASE && s.status === "loading")).toBe(false);
+  });
+
+  it("load failure logs errors for that model's clips and continues to the next model", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY, BASE]);
+    h.runner.enqueue(c2, [TINY, BASE]);
+    h.engine.onLoad = (id) => {
+      if (id === TINY) throw new EngineError("oom", "Out of memory while loading");
+    };
+    await runToIdle(h.runner);
+    const es = await entries();
+    const tiny = es.filter((e) => e.model === TINY);
+    expect(tiny.map((e) => [e.clipId, e.run.warmup, e.error?.kind, e.run.clipIndex])).toEqual([
+      ["c1", false, "oom", 0],
+      ["c2", false, "oom", 1],
+    ]);
+    expect(tiny.every((e) => e.backend === "n/a" && e.timings.modelLoadMs === null)).toBe(true);
+    expect(measured(es).filter((e) => e.model === BASE && e.error === null)).toHaveLength(2);
+    expect(await getInProgress()).toBeNull();
+  });
+
+  it("declined download leaves no marker", async () => {
+    const h = makeRunner({ confirm: () => false });
+    h.runner.enqueue(c1, [TINY]);
+    await runToIdle(h.runner);
+    expect(await getInProgress()).toBeNull();
+  });
+
+  it("warm-up failure that resets the engine retries one reload and warm-up", async () => {
+    const h = makeRunner();
+    h.engine.resetOnError = true;
+    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c2, [TINY]);
+    h.engine.onTranscribe = ({ n }) => {
+      if (n === 0) throw new EngineError("timeout", "No result after 60000 ms"); // first warm-up
+    };
+    await runToIdle(h.runner);
+    expect(h.engine.loads).toEqual([TINY, TINY]);
+    const es = await entries();
+    expect(es.map((e) => [e.clipId, e.run.warmup, e.error?.kind ?? null])).toEqual([
+      ["c1", true, "timeout"],
+      ["c1", true, null],
+      ["c1", false, null],
+      ["c2", false, null],
+    ]);
+    expect(es[2]?.timings.modelLoadMs).toBe(123);
+    expect(es[2]?.timings.modelLoad).toBe("cold");
+  });
+
+  it("repeated warm-up failure fails that model's clips without load attribution and continues", async () => {
+    const h = makeRunner();
+    h.engine.resetOnError = true;
+    h.runner.enqueue(c1, [TINY, BASE]);
+    h.runner.enqueue(c2, [TINY, BASE]);
+    h.engine.onTranscribe = ({ model }) => {
+      if (model === TINY) throw new EngineError("crash", "Worker crashed");
+    };
+    await runToIdle(h.runner);
+    expect(h.engine.loads).toEqual([TINY, TINY, BASE]);
+    const es = await entries();
+    const tiny = es.filter((e) => e.model === TINY);
+    expect(tiny.map((e) => [e.clipId, e.run.warmup, e.error?.kind])).toEqual([
+      ["c1", true, "crash"],
+      ["c1", true, "crash"],
+      ["c1", false, "crash"],
+      ["c2", false, "crash"],
+    ]);
+    for (const e of measured(tiny)) {
+      expect(e.error?.message).toBe("Worker crashed");
+      expect(e.timings.modelLoadMs).toBeNull();
+      expect(e.timings.modelLoad).toBe("none");
+    }
+    expect(measured(es).filter((e) => e.model === BASE && e.error === null)).toHaveLength(2);
+    expect(await getInProgress()).toBeNull();
+  });
+
+  it("throttles loading progress to one emit per 100 ms per model", async () => {
+    let t = 0;
+    const h = makeRunner({ now: () => t });
+    h.engine.progressSteps = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+    h.engine.onLoad = () => void 0;
+    const origLoad = h.engine.load.bind(h.engine);
+    h.engine.load = async (id, onProgress) =>
+      origLoad(id, (loaded, total) => {
+        t += 40;
+        onProgress?.(loaded, total);
+      });
+    h.runner.enqueue(c1, [TINY]);
+    await runToIdle(h.runner);
+    // t = 40, 80, ... 400: emits at 0 (start), 120, 240, 360, and the final 100%.
+    expect(h.states.filter((s) => s.status === "loading").map((s) => s.progress)).toEqual([0, 0.3, 0.6, 0.9, 1]);
+  });
+
+  it("a throwing listener does not stop the queue", async () => {
+    const h = makeRunner();
+    h.runner.on("run", () => {
+      throw new Error("ui bug");
+    });
+    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c2, [TINY]);
+    await runToIdle(h.runner);
+    expect(measured(await entries())).toHaveLength(2);
+    expect(await getInProgress()).toBeNull();
   });
 });

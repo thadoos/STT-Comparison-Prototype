@@ -36,6 +36,8 @@ export interface QueueRunnerOptions {
   isCached: (id: ModelId) => Promise<boolean>;
   confirmDownload: (id: ModelId) => Promise<boolean>;
   rand?: () => number;
+  /** Clock for progress throttling; defaults to `performance.now`. */
+  now?: () => number;
   /** Defaults to the IndexedDB store. */
   store?: RunnerStore;
 }
@@ -52,12 +54,17 @@ export interface RunState {
 type EntryError = LogEntry["error"];
 type LoadInfo = { loadMs: number; modelLoad: "cold" | "cached" };
 
-interface RunContext {
+interface ModelContext {
   batchId: string;
   order: number;
-  clipIndex: number;
   model: ModelId;
   modelVersion: string;
+  /** Clip id to its position within the batch (by recorded index). */
+  clipIndexOf: Map<string, number>;
+}
+
+interface RunContext extends ModelContext {
+  clipIndex: number;
   clip: Clip;
 }
 
@@ -68,6 +75,11 @@ interface Collector {
 
 const WARMUP_SAMPLES = 16000;
 const WARMUP_DURATION_MS = 1000;
+const PROGRESS_INTERVAL_MS = 100;
+/** Error kinds after which the engine has reset its worker and the model must be reloaded. */
+const RESET_KINDS: readonly string[] = ["timeout", "crash", "oom"];
+/** One reload and warm-up retry per model per batch when the warm-up resets the engine. */
+const WARMUP_RETRIES = 1;
 const NO_TIMINGS: Omit<LogEntry["timings"], "rtf"> = {
   firstTextMs: null,
   processingMs: null,
@@ -101,6 +113,7 @@ export class QueueRunner {
   private readonly opts: QueueRunnerOptions;
   private readonly store: RunnerStore;
   private readonly rand: () => number;
+  private readonly now: () => number;
   private readonly pending = new Map<string, PendingRun>();
   /** Clips removed while the current batch runs. */
   private readonly cancelled = new Set<string>();
@@ -115,6 +128,7 @@ export class QueueRunner {
     this.opts = opts;
     this.store = opts.store ?? db;
     this.rand = opts.rand ?? Math.random;
+    this.now = opts.now ?? (() => performance.now());
     for (const type of ["interim", "final", "error"] as const) opts.engine.on(type, (e) => this.onEngineEvent(e));
   }
 
@@ -166,15 +180,28 @@ export class QueueRunner {
     } finally {
       this.running = false;
       this.cancelled.clear();
-      for (const cb of this.idleListeners) cb();
+      for (const cb of this.idleListeners) {
+        try {
+          cb();
+        } catch (err) {
+          console.error("Queue idle listener failed", err);
+        }
+      }
     }
   }
 
   private async runBatch(batch: PendingRun[]): Promise<void> {
     const batchId = crypto.randomUUID();
     const plan = planBatch(batch, this.opts.engine.loadedModel, this.rand);
+    const recorded = new Map<string, number>();
+    for (const run of batch) recorded.set(run.clipId, run.clipIndex);
+    const clipIndexOf = new Map(
+      [...recorded.entries()].sort((a, b) => a[1] - b[1]).map(([clipId], i) => [clipId, i] as const),
+    );
     for (const [order, { model, clipIds }] of plan.entries()) {
-      await this.runModel(batchId, order, model, clipIds);
+      const cat = getEntry(model);
+      const modelVersion = `${cat.repo ?? ""}@${cat.revision ?? ""}`;
+      await this.runModel({ batchId, order, model, modelVersion, clipIndexOf }, clipIds);
     }
     if (this.opts.settings().unloadAfterBatch) {
       try {
@@ -187,44 +214,68 @@ export class QueueRunner {
     }
   }
 
-  private async runModel(batchId: string, order: number, model: ModelId, clipIds: string[]): Promise<void> {
-    const { engine } = this.opts;
-    const cat = getEntry(model);
-    const modelVersion = `${cat.repo ?? ""}@${cat.revision ?? ""}`;
+  private mustLoad(model: ModelId): boolean {
+    return this.opts.engine.loadedModel !== model || this.needsReload;
+  }
 
-    if (engine.loadedModel !== model || this.needsReload) {
+  private async runModel(mc: ModelContext, clipIds: string[]): Promise<void> {
+    const { model } = mc;
+    if (this.mustLoad(model)) {
       const cached = await this.opts.isCached(model);
       if (!cached && !(await this.opts.confirmDownload(model))) {
-        await this.failRemaining(batchId, order, model, modelVersion, clipIds, 0, {
-          kind: "other",
-          message: "Download declined",
-        });
+        await this.failRemaining(mc, clipIds, 0, { kind: "other", message: "Download declined" });
         return;
       }
     }
 
-    for (const [clipIndex, clipId] of clipIds.entries()) {
+    let warmupRetries = WARMUP_RETRIES;
+    for (const [i, clipId] of clipIds.entries()) {
       if (this.cancelled.has(clipId)) continue;
       const clip = await this.store.getClip(clipId);
       if (!clip) continue;
-      const ctx: RunContext = { batchId, order, clipIndex, model, modelVersion, clip };
+      const ctx: RunContext = { ...mc, clipIndex: mc.clipIndexOf.get(clipId) ?? 0, clip };
+      // Written before load and warm-up so a tab crash there is still recovered as this run's crash.
+      await this.setMarker(ctx);
 
       let load: LoadInfo | null = null;
-      if (engine.loadedModel !== model || this.needsReload) {
-        try {
-          load = await this.loadModel(model, clipIds.slice(clipIndex));
-        } catch (err) {
-          await this.failRemaining(batchId, order, model, modelVersion, clipIds, clipIndex, toEntryError(err));
-          return;
+      if (this.mustLoad(model)) {
+        for (;;) {
+          try {
+            load = await this.loadModel(model, clipIds.slice(i));
+          } catch (err) {
+            await this.failRemaining(mc, clipIds, i, toEntryError(err));
+            return;
+          }
+          const warmupError = await this.warmUp(ctx);
+          if (warmupError === null || !RESET_KINDS.includes(warmupError.kind)) break;
+          if (warmupRetries <= 0) {
+            await this.failRemaining(mc, clipIds, i, warmupError);
+            return;
+          }
+          warmupRetries--;
         }
-        await this.warmUp(ctx);
       }
       await this.measuredRun(ctx, load);
     }
   }
 
+  private async setMarker(ctx: RunContext): Promise<void> {
+    await this.store.setInProgress({
+      sessionId: this.opts.sessionId,
+      clipId: ctx.clip.id,
+      model: ctx.model,
+      batchId: ctx.batchId,
+      order: ctx.order,
+      clipIndex: ctx.clipIndex,
+      backend: this.opts.engine.backend ?? "wasm",
+      startedAt: new Date().toISOString(),
+      revision: ctx.modelVersion,
+    });
+  }
+
   private async loadModel(model: ModelId, clipIds: string[]): Promise<LoadInfo> {
     const { engine } = this.opts;
+    let last = this.now();
     const emitProgress = (progress: number) => {
       for (const clipId of clipIds) {
         if (!this.cancelled.has(clipId)) this.emitRun({ clipId, model, status: "loading", interimText: "", progress });
@@ -243,13 +294,20 @@ export class QueueRunner {
     }
     this.needsReload = false;
     const { loadMs } = await engine.load(model, (loaded, total) => {
-      emitProgress(total > 0 ? Math.min(1, loaded / total) : 0);
+      const progress = total > 0 ? Math.min(1, loaded / total) : 0;
+      const t = this.now();
+      if (progress < 1 && t - last < PROGRESS_INTERVAL_MS) return;
+      last = t;
+      emitProgress(progress);
     });
     return { loadMs, modelLoad: cached ? "cached" : "cold" };
   }
 
-  /** One discarded transcription of 1 s of silence after each load, logged with `run.warmup: true`. */
-  private async warmUp(ctx: RunContext): Promise<void> {
+  /**
+   * One discarded transcription of 1 s of silence after each load, logged with `run.warmup: true`.
+   * Returns the warm-up's error, if any.
+   */
+  private async warmUp(ctx: RunContext): Promise<EntryError> {
     const settings = this.opts.settings();
     const timeoutMs = Math.max(settings.timeoutMinMs, settings.timeoutMultiplier * WARMUP_DURATION_MS);
     const timestamp = new Date().toISOString();
@@ -278,8 +336,10 @@ export class QueueRunner {
       error,
     });
     await this.store.addEntry(entry);
+    return error;
   }
 
+  /** The in-progress marker must already be set; it is cleared here. */
   private async measuredRun(ctx: RunContext, load: LoadInfo | null): Promise<void> {
     const { engine } = this.opts;
     const { clip, model } = ctx;
@@ -290,17 +350,6 @@ export class QueueRunner {
     const state: RunState = { clipId: clip.id, model, status: "running", interimText: "" };
     this.emitRun(state);
     const recordingAtStart = this.opts.isRecording();
-    await this.store.setInProgress({
-      sessionId: this.opts.sessionId,
-      clipId: clip.id,
-      model,
-      batchId: ctx.batchId,
-      order: ctx.order,
-      clipIndex: ctx.clipIndex,
-      backend: engine.backend ?? "wasm",
-      startedAt: timestamp,
-      revision: ctx.modelVersion,
-    });
     const collector: Collector = { events: [], state };
     this.current = collector;
     let result: TranscribeResult | null = null;
@@ -333,22 +382,22 @@ export class QueueRunner {
     return error;
   }
 
-  /** Logs `error` for every remaining clip of `model` from `from` on (download declined or load failed). */
+  /**
+   * Logs `error` for every remaining clip of the model from position `from` in `clipIds` on
+   * (download declined, load failed or warm-up failed twice), then clears the in-progress marker.
+   */
   private async failRemaining(
-    batchId: string,
-    order: number,
-    model: ModelId,
-    modelVersion: string,
+    mc: ModelContext,
     clipIds: string[],
     from: number,
     error: NonNullable<EntryError>,
   ): Promise<void> {
-    for (const [clipIndex, clipId] of clipIds.entries()) {
-      if (clipIndex < from || this.cancelled.has(clipId)) continue;
+    for (const clipId of clipIds.slice(from)) {
+      if (this.cancelled.has(clipId)) continue;
       const clip = await this.store.getClip(clipId);
       if (!clip) continue;
       const entry = this.entry(
-        { batchId, order, clipIndex, model, modelVersion, clip },
+        { ...mc, clipIndex: mc.clipIndexOf.get(clipId) ?? 0, clip },
         {
           warmup: false,
           timestamp: new Date().toISOString(),
@@ -361,8 +410,9 @@ export class QueueRunner {
         },
       );
       await this.store.addEntry(entry);
-      this.emitRun({ clipId, model, status: "error", interimText: "", entry });
+      this.emitRun({ clipId, model: mc.model, status: "error", interimText: "", entry });
     }
+    await this.store.setInProgress(null);
   }
 
   private entry(
@@ -423,16 +473,27 @@ export class QueueRunner {
   }
 
   private onEngineEvent(e: SttEvent): void {
-    const c = this.current;
-    if (!c || e.type === "status") return;
-    c.events.push(e.text === undefined ? { type: e.type, tMs: e.tMs } : { type: e.type, tMs: e.tMs, text: e.text });
-    if (e.type === "interim" && c.state) {
-      c.state.interimText = e.text ?? "";
-      this.emitRun(c.state);
+    try {
+      const c = this.current;
+      if (!c || e.type === "status") return;
+      c.events.push(e.text === undefined ? { type: e.type, tMs: e.tMs } : { type: e.type, tMs: e.tMs, text: e.text });
+      if (e.type === "interim" && c.state) {
+        c.state.interimText = e.text ?? "";
+        this.emitRun(c.state);
+      }
+    } catch (err) {
+      console.error("Queue engine event routing failed", err);
     }
   }
 
+  /** Listener errors are logged and never stop the queue. */
   private emitRun(s: RunState): void {
-    for (const cb of this.runListeners) cb({ ...s });
+    for (const cb of this.runListeners) {
+      try {
+        cb({ ...s });
+      } catch (err) {
+        console.error("Queue run listener failed", err);
+      }
+    }
   }
 }
