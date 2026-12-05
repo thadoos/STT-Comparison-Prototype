@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { DeviceInfo } from "../../src/log/schema";
 import { buildEntry } from "../../src/log/entry";
 import {
-  addEntry, clearAll, deleteClip, getInProgress, listClips, listEntries, putClip, recoverCrash, setInProgress,
+  type InProgress, addEntry, clearAll, deleteClip, getInProgress, listClips, listEntries, putClip, recoverCrash, setInProgress,
 } from "../../src/store/db";
 import { DEFAULT_TAGS, type Clip } from "../../src/types";
 
@@ -17,6 +17,16 @@ function makeClip(id: string, index: number): Clip {
     stats: { durationMs: 2000, peak: 0.5, rmsDbfs: -20, clipped: false, tooQuiet: false },
     capture: { echoCancellation: null, noiseSuppression: null, autoGainControl: null, sampleRate: 16000, nativeSampleRate: 48000 },
     referenceText: "hello", tags: { ...DEFAULT_TAGS }, models: [],
+  };
+}
+
+function marker(over: Partial<InProgress> = {}): InProgress {
+  return {
+    sessionId: "s1", clipId: "a", model: "whisper-base.en", batchId: "b1", order: 2, clipIndex: 3,
+    backend: "webgpu", startedAt: "2026-12-05T01:00:00Z", phase: "run",
+    dtype: { encoder_model: "fp32", decoder_model_merged: "q4" }, threads: null, crossOriginIsolated: true,
+    modelLoad: "none", modelLoadMs: null,
+    ...over,
   };
 }
 
@@ -61,10 +71,7 @@ describe("db", () => {
 
   it("recoverCrash writes a crash entry and clears the marker", async () => {
     await putClip(makeClip("a", 3));
-    await setInProgress({
-      sessionId: "s1", clipId: "a", model: "whisper-base.en", batchId: "b1", order: 2, clipIndex: 3,
-      backend: "webgpu", startedAt: "2026-12-05T01:00:00Z",
-    });
+    await setInProgress(marker());
     const e = await recoverCrash(device);
     expect(e?.error).toEqual({ kind: "crash", message: "Page closed or crashed during this run (likely out of memory)" });
     expect(e?.model).toBe("whisper-base.en");
@@ -77,15 +84,57 @@ describe("db", () => {
     expect(entries[0]?.entry.error?.kind).toBe("crash");
   });
 
+  it("recoverCrash uses the marker's engine settings and load attribution for a measured run", async () => {
+    await putClip(makeClip("a", 3));
+    await setInProgress(marker({ modelLoad: "cold", modelLoadMs: 4321 }));
+    const e = await recoverCrash(device);
+    expect(e?.backendDetail).toEqual({
+      dtype: { encoder_model: "fp32", decoder_model_merged: "q4" }, threads: null, crossOriginIsolated: true, processing: null,
+    });
+    expect(e?.run.warmup).toBe(false);
+    expect(e?.timings.modelLoad).toBe("cold");
+    expect(e?.timings.modelLoadMs).toBe(4321);
+    expect(e?.referenceText).toBe("hello");
+  });
+
+  it("recoverCrash names the load phase and logs no load attribution", async () => {
+    await putClip(makeClip("a", 3));
+    await setInProgress(marker({ phase: "load", dtype: null, modelLoad: "none" }));
+    const e = await recoverCrash(device);
+    expect(e?.error?.message).toBe("Page closed or crashed while loading the model (likely out of memory)");
+    expect(e?.run.warmup).toBe(false);
+    expect(e?.timings.modelLoad).toBe("none");
+    expect(e?.timings.modelLoadMs).toBeNull();
+    expect(e?.backendDetail.dtype).toBeNull();
+  });
+
+  it("recoverCrash logs a warm-up crash as a warm-up entry", async () => {
+    await putClip(makeClip("a", 3));
+    await setInProgress(marker({ phase: "warmup" }));
+    const e = await recoverCrash(device);
+    expect(e?.error?.message).toBe("Page closed or crashed during the warm-up run (likely out of memory)");
+    expect(e?.run.warmup).toBe(true);
+    expect(e?.referenceText).toBe("");
+    expect(e?.audio.durationMs).toBe(1000);
+    expect(e?.accuracy.wer).toBeNull();
+  });
+
+  it("recoverCrash treats a marker without a phase as a measured run", async () => {
+    await putClip(makeClip("a", 3));
+    const { phase: _phase, ...legacy } = marker();
+    void _phase;
+    await setInProgress(legacy as InProgress);
+    const e = await recoverCrash(device);
+    expect(e?.error?.message).toBe("Page closed or crashed during this run (likely out of memory)");
+    expect(e?.run.warmup).toBe(false);
+  });
+
   it("recoverCrash returns null with no marker", async () => {
     expect(await recoverCrash(device)).toBeNull();
   });
 
   it("recoverCrash clears marker when clip is gone", async () => {
-    await setInProgress({
-      sessionId: "s1", clipId: "gone", model: "whisper-base.en", batchId: "b1", order: 0, clipIndex: 1,
-      backend: "wasm", startedAt: "t",
-    });
+    await setInProgress(marker({ clipId: "gone" }));
     expect(await recoverCrash(device)).toBeNull();
     expect(await getInProgress()).toBeNull();
   });
@@ -94,9 +143,7 @@ describe("db", () => {
     const a = makeClip("a", 1);
     await putClip(a);
     await addEntry(entryFor(a));
-    await setInProgress({
-      sessionId: "s1", clipId: "a", model: "whisper-base.en", batchId: "b", order: 0, clipIndex: 1, backend: "wasm", startedAt: "t",
-    });
+    await setInProgress(marker());
     await clearAll();
     expect(await listClips()).toEqual([]);
     expect(await listEntries()).toEqual([]);

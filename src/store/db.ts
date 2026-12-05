@@ -1,7 +1,10 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import { buildEntry } from "../log/entry";
+import { buildEntry, WARMUP_AUDIO } from "../log/entry";
 import type { DeviceInfo, LogEntry } from "../log/schema";
 import type { Clip, ModelId } from "../types";
+
+/** What the runner was doing when the marker was last written. */
+export type RunPhase = "load" | "warmup" | "run";
 
 export interface InProgress {
   sessionId: string;
@@ -13,7 +16,21 @@ export interface InProgress {
   backend: "webgpu" | "wasm";
   startedAt: string;
   revision?: string;
+  phase: RunPhase;
+  /** Engine settings once the model is loaded; null during the load phase. */
+  dtype: Record<string, string> | null;
+  threads: number | null;
+  crossOriginIsolated: boolean;
+  /** Load attribution of the measured run (phase "run" right after a load); otherwise "none". */
+  modelLoad: "cold" | "cached" | "none";
+  modelLoadMs: number | null;
 }
+
+const CRASH_MESSAGES: Record<RunPhase, string> = {
+  load: "Page closed or crashed while loading the model (likely out of memory)",
+  warmup: "Page closed or crashed during the warm-up run (likely out of memory)",
+  run: "Page closed or crashed during this run (likely out of memory)",
+};
 
 interface SttDb extends DBSchema {
   clips: { key: string; value: Clip; indexes: { sessionId: string } };
@@ -103,29 +120,44 @@ export async function recoverCrash(device: DeviceInfo): Promise<LogEntry | null>
     await setInProgress(null);
     return null;
   }
+  // Markers written before the phase field existed describe a measured run.
+  const phase: RunPhase = marker.phase ?? "run";
+  const warmup = phase === "warmup";
   const entry = buildEntry({
     sessionId: marker.sessionId,
     clip,
     model: marker.model,
     engine: "whisper-local",
     backend: marker.backend,
-    backendDetail: { dtype: null, threads: null, crossOriginIsolated: false, processing: null },
+    backendDetail: {
+      dtype: marker.dtype ?? null,
+      threads: marker.threads ?? null,
+      crossOriginIsolated: marker.crossOriginIsolated ?? false,
+      processing: null,
+    },
     mode: "replay",
     device,
     run: {
       batchId: marker.batchId,
       order: marker.order,
       clipIndex: marker.clipIndex,
-      warmup: false,
+      warmup,
       concurrentRecording: false,
       timestamp: marker.startedAt,
     },
     events: [],
     finalText: "",
-    timings: { firstTextMs: null, processingMs: null, generateMs: null, modelLoadMs: null, modelLoad: "none" },
+    timings: {
+      firstTextMs: null,
+      processingMs: null,
+      generateMs: null,
+      modelLoadMs: phase === "run" ? (marker.modelLoadMs ?? null) : null,
+      modelLoad: phase === "run" ? (marker.modelLoad ?? "none") : "none",
+    },
     output: { interimCount: 0, revisions: 0, confidence: null, suspectEmpty: false },
-    error: { kind: "crash", message: "Page closed or crashed during this run (likely out of memory)" },
+    error: { kind: "crash", message: CRASH_MESSAGES[phase] },
     modelVersion: marker.revision ?? "",
+    ...(warmup ? { audio: WARMUP_AUDIO, referenceText: "" } : {}),
   });
   await addEntry(entry);
   await setInProgress(null);

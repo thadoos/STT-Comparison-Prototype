@@ -26,6 +26,15 @@ export interface BuildEntryInput {
   referenceText?: string;
 }
 
+/** Audio fields of warm-up entries: 1 s of silence, not the clip. */
+export const WARMUP_AUDIO: LogEntry["audio"] = {
+  durationMs: 1000,
+  peak: 0,
+  clipped: false,
+  tooQuiet: true,
+  file: "",
+};
+
 /** The clip's WAV name in exports: `clip-NNN-<first 8 chars of clip id>.wav`, unique across sessions. */
 export function clipFileName(clip: Pick<Clip, "id" | "index">): string {
   return `clip-${String(clip.index).padStart(3, "0")}-${clip.id.slice(0, 8)}.wav`;

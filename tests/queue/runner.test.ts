@@ -5,7 +5,7 @@ import { EngineError, type WhisperEngine } from "../../src/engines/whisper/whisp
 import type { SttEvent } from "../../src/engines/types";
 import type { DeviceInfo, LogEntry } from "../../src/log/schema";
 import { QueueRunner, type ReplayEngine, type RunState } from "../../src/queue/runner";
-import { clearAll, deleteClip, getInProgress, listEntries, putClip } from "../../src/store/db";
+import { clearAll, deleteClip, getInProgress, listEntries, putClip, type InProgress } from "../../src/store/db";
 import { DEFAULT_SETTINGS, DEFAULT_TAGS, type Clip, type ModelId, type Settings } from "../../src/types";
 
 const device: DeviceInfo = {
@@ -603,6 +603,29 @@ describe("QueueRunner", () => {
     await runToIdle(h.runner);
     expect(measured(await entries())).toHaveLength(2);
     expect(await getInProgress()).toBeNull();
+  });
+
+  it("marker phase moves from load to warmup to run, with load attribution on the run", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c2, [TINY]);
+    const seen: (Partial<InProgress> | null)[] = [];
+    const snap = async () => {
+      const m = await getInProgress();
+      seen.push(m && { clipId: m.clipId, phase: m.phase, dtype: m.dtype, threads: m.threads, modelLoad: m.modelLoad, modelLoadMs: m.modelLoadMs });
+    };
+    h.engine.onLoad = snap;
+    h.engine.onTranscribe = snap;
+    await runToIdle(h.runner);
+    const dtype = { encoder_model: "q8", decoder_model_merged: "q8" };
+    expect(seen).toEqual([
+      { clipId: "c1", phase: "load", dtype: null, threads: null, modelLoad: "none", modelLoadMs: null },
+      { clipId: "c1", phase: "warmup", dtype, threads: 4, modelLoad: "none", modelLoadMs: null },
+      { clipId: "c1", phase: "run", dtype, threads: 4, modelLoad: "cold", modelLoadMs: 123 },
+      { clipId: "c2", phase: "run", dtype, threads: 4, modelLoad: "none", modelLoadMs: null },
+    ]);
+    const m = await getInProgress();
+    expect(m).toBeNull();
   });
 
   it("a pre-load marker on a webgpu device records webgpu", async () => {

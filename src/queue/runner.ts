@@ -1,11 +1,11 @@
 import { decodeWav } from "../audio/wav";
 import type { SttEvent } from "../engines/types";
 import { EngineError, type TranscribeOptions, type TranscribeResult } from "../engines/whisper/whisper-engine";
-import { buildEntry } from "../log/entry";
+import { buildEntry, WARMUP_AUDIO } from "../log/entry";
 import type { DeviceInfo, LogEntry } from "../log/schema";
 import { getEntry } from "../models/catalogue";
 import * as db from "../store/db";
-import type { InProgress } from "../store/db";
+import type { InProgress, RunPhase } from "../store/db";
 import type { Clip, ModelId, Settings } from "../types";
 import { planBatch, type PendingRun } from "./order";
 
@@ -76,15 +76,7 @@ interface Collector {
 }
 
 const WARMUP_SAMPLES = 16000;
-const WARMUP_DURATION_MS = 1000;
-/** Audio fields of warm-up entries: 1 s of silence, not the clip. */
-const WARMUP_AUDIO: LogEntry["audio"] = {
-  durationMs: WARMUP_DURATION_MS,
-  peak: 0,
-  clipped: false,
-  tooQuiet: true,
-  file: "",
-};
+const WARMUP_DURATION_MS = WARMUP_AUDIO.durationMs;
 const PROGRESS_INTERVAL_MS = 100;
 /** Error kinds after which the engine has reset its worker and the model must be reloaded. */
 const RESET_KINDS: readonly string[] = ["timeout", "crash", "oom"];
@@ -244,18 +236,20 @@ export class QueueRunner {
       const clip = await this.store.getClip(clipId);
       if (!clip) continue;
       const ctx: RunContext = { ...mc, clipIndex: mc.clipIndexOf.get(clipId) ?? 0, clip };
-      // Written before load and warm-up so a tab crash there is still recovered as this run's crash.
-      await this.setMarker(ctx);
+      const startedAt = new Date().toISOString();
 
       let load: LoadInfo | null = null;
       if (this.mustLoad(model)) {
         for (;;) {
+          // Written before load and warm-up so a tab crash there is still recovered, naming the phase.
+          await this.setMarker(ctx, "load", startedAt);
           try {
             load = await this.loadModel(model, clipIds.slice(i));
           } catch (err) {
             await this.failRemaining(mc, clipIds, i, toEntryError(err));
             return;
           }
+          await this.setMarker(ctx, "warmup", startedAt);
           const warmupError = await this.warmUp(ctx);
           if (warmupError === null || !RESET_KINDS.includes(warmupError.kind)) break;
           if (warmupRetries <= 0) {
@@ -265,11 +259,14 @@ export class QueueRunner {
           warmupRetries--;
         }
       }
+      await this.setMarker(ctx, "run", startedAt, load);
       await this.measuredRun(ctx, load);
     }
   }
 
-  private async setMarker(ctx: RunContext): Promise<void> {
+  private async setMarker(ctx: RunContext, phase: RunPhase, startedAt: string, load: LoadInfo | null = null): Promise<void> {
+    const { engine } = this.opts;
+    const loaded = phase !== "load";
     await this.store.setInProgress({
       sessionId: this.opts.sessionId,
       clipId: ctx.clip.id,
@@ -277,9 +274,15 @@ export class QueueRunner {
       batchId: ctx.batchId,
       order: ctx.order,
       clipIndex: ctx.clipIndex,
-      backend: this.opts.engine.backend ?? this.opts.backend(),
-      startedAt: new Date().toISOString(),
+      backend: engine.backend ?? this.opts.backend(),
+      startedAt,
       revision: ctx.modelVersion,
+      phase,
+      dtype: loaded ? engine.dtype : null,
+      threads: loaded ? engine.threads : null,
+      crossOriginIsolated: globalThis.crossOriginIsolated === true,
+      modelLoad: load?.modelLoad ?? "none",
+      modelLoadMs: load?.loadMs ?? null,
     });
   }
 
