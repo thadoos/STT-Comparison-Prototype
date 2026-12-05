@@ -1,0 +1,71 @@
+import type { ModelId } from "../../types";
+
+export type WhisperDevice = "webgpu" | "wasm";
+
+/** Error kinds the worker can identify itself. Timeouts and crashes are detected on the main thread. */
+export type WorkerErrorKind = "oom" | "unsupported" | "other";
+
+export interface LoadRequest {
+  type: "load";
+  reqId: number;
+  modelId: ModelId;
+  repo: string;
+  revision: string;
+  device: WhisperDevice;
+  dtype: Record<string, string>;
+  numThreads: number;
+}
+/** `audio.buffer` is transferred. */
+export interface TranscribeRequest {
+  type: "transcribe";
+  reqId: number;
+  audio: Float32Array;
+  options: Record<string, unknown>;
+}
+export interface DisposeRequest {
+  type: "dispose";
+  reqId: number;
+}
+export type MainToWorker = LoadRequest | TranscribeRequest | DisposeRequest;
+
+export interface ProgressMessage {
+  type: "progress";
+  reqId: number;
+  file: string;
+  loaded: number;
+  total: number;
+}
+export interface LoadedMessage {
+  type: "loaded";
+  reqId: number;
+  loadMs: number;
+}
+/** `text` is the cumulative text decoded so far. */
+export interface TokenMessage {
+  type: "token";
+  reqId: number;
+  text: string;
+}
+export interface ResultMessage {
+  type: "result";
+  reqId: number;
+  text: string;
+  generateMs: number;
+}
+export interface ErrorMessage {
+  type: "error";
+  reqId: number;
+  kind: WorkerErrorKind;
+  message: string;
+}
+export interface DisposedMessage {
+  type: "disposed";
+  reqId: number;
+}
+export type WorkerToMain =
+  | ProgressMessage
+  | LoadedMessage
+  | TokenMessage
+  | ResultMessage
+  | ErrorMessage
+  | DisposedMessage;

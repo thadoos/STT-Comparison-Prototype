@@ -1,0 +1,281 @@
+import { detectBackend, wasmThreads } from "../../device/device-info";
+import type { LogEntry } from "../../log/schema";
+import { getEntry, selectDtype } from "../../models/catalogue";
+import type { ModelId } from "../../types";
+import type { SttEngine, SttEvent } from "../types";
+import { whisperGenerateOptions } from "./options";
+import type { MainToWorker, WhisperDevice, WorkerToMain } from "./protocol";
+
+export type EngineErrorKind = NonNullable<LogEntry["error"]>["kind"];
+
+export class EngineError extends Error {
+  readonly kind: EngineErrorKind;
+  constructor(kind: EngineErrorKind, message: string) {
+    super(message);
+    this.name = "EngineError";
+    this.kind = kind;
+  }
+}
+
+export interface WhisperInitOptions {
+  modelId: ModelId;
+  onProgress?: (loaded: number, total: number) => void;
+}
+
+export interface TranscribeOptions {
+  durationMs: number;
+  timeoutMs: number;
+}
+
+export interface TranscribeResult {
+  text: string;
+  generateMs: number;
+  processingMs: number;
+  firstTextMs: number;
+}
+
+type EventType = SttEvent["type"];
+type Listener = (e: SttEvent) => void;
+
+interface Pending {
+  reqId: number;
+  onMessage(msg: WorkerToMain): void;
+  fail(err: EngineError): void;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const SAMPLE_RATE = 16000;
+
+export class WhisperEngine implements SttEngine {
+  readonly id = "whisper-local";
+  readonly label = "Whisper (local)";
+  readonly mode = "replay" as const;
+
+  loadedModel: ModelId | null = null;
+  backend: WhisperDevice | null = null;
+  dtype: Record<string, string> | null = null;
+  /** Configured WASM threads; null on WebGPU. */
+  threads: number | null = null;
+
+  private worker: Worker | null = null;
+  private nextReqId = 1;
+  private pending: Pending | null = null;
+  private busy = false;
+  private detected: Awaited<ReturnType<typeof detectBackend>> | null = null;
+  private readonly listeners = new Map<EventType, Set<Listener>>();
+
+  async init(opts?: WhisperInitOptions): Promise<void> {
+    if (!opts?.modelId) throw new Error("WhisperEngine.init requires a modelId");
+    await this.load(opts.modelId, opts.onProgress);
+  }
+
+  async load(id: ModelId, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }> {
+    return this.exclusive(async () => {
+      if (this.loadedModel === id) return { loadMs: 0 };
+      const entry = getEntry(id);
+      if (entry.engine !== "whisper-local" || !entry.repo || !entry.revision) {
+        throw new Error(`Not a local Whisper model: ${id}`);
+      }
+      this.detected ??= await detectBackend();
+      const device = this.detected.backend;
+      const dtype = selectDtype(id, device, this.detected.hasShaderF16);
+      const threads = device === "wasm" ? wasmThreads() : null;
+      const files = new Map<string, { loaded: number; total: number }>();
+      // The worker disposes any loaded pipeline before loading the new one.
+      this.loadedModel = null;
+      const { loadMs } = await this.request<{ loadMs: number }>(
+        {
+          type: "load",
+          reqId: this.nextReqId++,
+          modelId: id,
+          repo: entry.repo,
+          revision: entry.revision,
+          device,
+          dtype,
+          numThreads: threads ?? 1,
+        },
+        (msg, resolve) => {
+          if (msg.type === "progress") {
+            files.set(msg.file, { loaded: msg.loaded, total: msg.total });
+            if (onProgress) {
+              let loaded = 0;
+              let total = 0;
+              for (const f of files.values()) {
+                loaded += f.loaded;
+                total += f.total;
+              }
+              onProgress(loaded, total);
+            }
+          } else if (msg.type === "loaded") {
+            resolve({ loadMs: msg.loadMs });
+          }
+        },
+      );
+      this.loadedModel = id;
+      this.backend = device;
+      this.dtype = dtype;
+      this.threads = threads;
+      return { loadMs };
+    });
+  }
+
+  transcribe(audio: Float32Array, opts: TranscribeOptions): Promise<TranscribeResult>;
+  /** SttEngine form: duration from the 16 kHz length, timeout max(60 s, 30 x duration). */
+  transcribe(audio: Float32Array): Promise<void>;
+  async transcribe(audio: Float32Array, opts?: TranscribeOptions): Promise<TranscribeResult | void> {
+    return this.exclusive(async () => {
+      const model = this.loadedModel;
+      if (!model) throw new EngineError("other", "No model loaded");
+      const durationMs = opts?.durationMs ?? (audio.length / SAMPLE_RATE) * 1000;
+      const timeoutMs = opts?.timeoutMs ?? Math.max(60000, 30 * durationMs);
+      const options = whisperGenerateOptions(model, durationMs);
+      let firstTextMs: number | null = null;
+      let t0 = 0;
+      try {
+        const result = await this.request<{ text: string; generateMs: number }>(
+          { type: "transcribe", reqId: this.nextReqId++, audio, options },
+          (msg, resolve) => {
+            const tMs = performance.now() - t0;
+            if (msg.type === "token") {
+              firstTextMs ??= tMs;
+              this.emit({ type: "interim", text: msg.text, tMs });
+            } else if (msg.type === "result") {
+              resolve({ text: msg.text, generateMs: msg.generateMs });
+            }
+          },
+          { timeoutMs, transfer: [audio.buffer as ArrayBuffer], beforePost: () => (t0 = performance.now()) },
+        );
+        const processingMs = performance.now() - t0;
+        this.emit({ type: "final", text: result.text, tMs: processingMs });
+        return { ...result, processingMs, firstTextMs: firstTextMs ?? processingMs };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.emit({ type: "error", text: message, tMs: performance.now() - t0 });
+        throw err;
+      }
+    });
+  }
+
+  async unload(): Promise<void> {
+    return this.exclusive(async () => {
+      if (!this.worker) {
+        this.loadedModel = null;
+        return;
+      }
+      await this.request<void>({ type: "dispose", reqId: this.nextReqId++ }, (msg, resolve) => {
+        if (msg.type === "disposed") resolve();
+      });
+      this.loadedModel = null;
+    });
+  }
+
+  /** Aborts a pending request by terminating the worker. */
+  async stop(): Promise<void> {
+    if (this.pending) this.resetWorker(new EngineError("other", "Stopped"));
+  }
+
+  on(event: EventType, cb: Listener): void {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(cb);
+  }
+
+  dispose(): void {
+    this.failPending(new EngineError("other", "Disposed"));
+    this.worker?.terminate();
+    this.worker = null;
+    this.loadedModel = null;
+    this.listeners.clear();
+  }
+
+  private emit(e: SttEvent): void {
+    for (const cb of this.listeners.get(e.type) ?? []) cb(e);
+  }
+
+  private async exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.busy) throw new Error("WhisperEngine is busy: only one request may run at a time");
+    this.busy = true;
+    try {
+      return await fn();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private spawn(): Worker {
+    const worker = new Worker(new URL("./whisper.worker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = (e: MessageEvent<WorkerToMain>) => {
+      if (this.pending && e.data.reqId === this.pending.reqId) this.pending.onMessage(e.data);
+    };
+    const onCrash = (e: Event) => {
+      if (worker !== this.worker) return;
+      const message = e instanceof ErrorEvent && e.message ? e.message : `Worker ${e.type}`;
+      this.resetWorker(new EngineError("crash", message));
+    };
+    worker.onerror = onCrash;
+    worker.onmessageerror = onCrash;
+    return worker;
+  }
+
+  /** Terminates and recreates the worker; the loaded model is lost. */
+  private resetWorker(err: EngineError): void {
+    this.worker?.terminate();
+    this.worker = this.spawn();
+    this.loadedModel = null;
+    this.failPending(err);
+  }
+
+  private failPending(err: EngineError): void {
+    const pending = this.pending;
+    if (!pending) return;
+    this.pending = null;
+    if (pending.timer !== null) clearTimeout(pending.timer);
+    pending.fail(err);
+  }
+
+  private request<T>(
+    msg: MainToWorker,
+    handle: (msg: WorkerToMain, resolve: (value: T) => void) => void,
+    opts: { timeoutMs?: number; transfer?: Transferable[]; beforePost?: () => void } = {},
+  ): Promise<T> {
+    this.worker ??= this.spawn();
+    const worker = this.worker;
+    return new Promise<T>((resolve, reject) => {
+      const settle = () => {
+        if (pending.timer !== null) clearTimeout(pending.timer);
+        this.pending = null;
+      };
+      const pending: Pending = {
+        reqId: msg.reqId,
+        timer: null,
+        fail: reject,
+        onMessage: (m) => {
+          if (m.type === "error") {
+            settle();
+            const err = new EngineError(m.kind, m.message);
+            // Device loss or allocation failure can leave the runtime unusable.
+            if (m.kind === "oom") this.resetWorker(err);
+            reject(err);
+            return;
+          }
+          handle(m, (value) => {
+            settle();
+            resolve(value);
+          });
+        },
+      };
+      this.pending = pending;
+      if (opts.timeoutMs !== undefined) {
+        const timeoutMs = opts.timeoutMs;
+        pending.timer = setTimeout(() => {
+          this.resetWorker(new EngineError("timeout", `No result after ${Math.round(timeoutMs)} ms`));
+        }, timeoutMs);
+      }
+      opts.beforePost?.();
+      worker.postMessage(msg, opts.transfer ?? []);
+    });
+  }
+}
