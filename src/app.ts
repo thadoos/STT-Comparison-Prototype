@@ -1,0 +1,276 @@
+import { detectBackend, getDeviceInfo } from "./device/device-info";
+import { isWebSpeechSupported } from "./engines/web-speech/web-speech-engine";
+import { WhisperEngine } from "./engines/whisper/whisper-engine";
+import { withReference } from "./log/entry";
+import type { DeviceInfo, LogEntry } from "./log/schema";
+import { getEntry } from "./models/catalogue";
+import { QueueRunner } from "./queue/runner";
+import { createStore, runKey, type AppState, type ModelState, type Store } from "./state/store";
+import * as db from "./store/db";
+import { loadSettings, saveSettings } from "./store/settings";
+import { MODEL_IDS, type Clip, type ModelId, type Settings } from "./types";
+import { createClipActions } from "./ui/clip-actions";
+import { createClipList } from "./ui/clip-list";
+import { choiceDialog, confirmDialog } from "./ui/dialog";
+import { h } from "./ui/dom";
+import { openExport } from "./ui/export-dialog";
+import { createMic } from "./ui/mic";
+import { createModelManager, type ModelManager } from "./ui/model-manager";
+import { createModelSelect } from "./ui/model-select";
+import { createInfoPanel } from "./ui/panels/info-panel";
+import { createModelsPanel } from "./ui/panels/models-panel";
+import { createSettingsPanel } from "./ui/panels/settings-panel";
+import { createSummaryPanel } from "./ui/panels/summary-panel";
+import { createRecordingController } from "./ui/recording";
+
+function initialModelStates(): Record<ModelId, ModelState> {
+  const out = {} as Record<ModelId, ModelState>;
+  for (const id of MODEL_IDS) out[id] = { cached: false, bytes: 0, downloading: null };
+  return out;
+}
+
+/** Wires the store, engines, queue runner and UI together and mounts the app in `root`. */
+export async function startApp(root: HTMLElement): Promise<void> {
+  const store: Store<AppState> = createStore<AppState>({
+    sessionId: crypto.randomUUID(),
+    settings: loadSettings(),
+    device: null,
+    backend: null,
+    clips: [],
+    runs: {},
+    entries: [],
+    recording: false,
+    level: 0,
+    elapsedMs: 0,
+    modelStates: initialModelStates(),
+    storage: null,
+    webSpeechSupported: isWebSpeechSupported(),
+    liveText: "",
+    liveError: null,
+    // Busy until start-up has finished.
+    micBusy: true,
+    playingClipId: null,
+  });
+
+  const status = h("p", { class: "status-line", role: "status", "aria-live": "polite" });
+  const announce = (message: string): void => {
+    // Clearing first makes screen readers repeat an identical message.
+    status.textContent = "";
+    requestAnimationFrame(() => {
+      status.textContent = message;
+    });
+  };
+
+  const engine = new WhisperEngine();
+  /** Clips deleted in this session; late runner output for them is dropped. */
+  const deleted = new Set<string>();
+  const device = (): DeviceInfo => {
+    const d = store.get().device;
+    if (!d) throw new Error("Device information is not ready");
+    return d;
+  };
+  const models: ModelManager = createModelManager({ store, engine, runner: () => runner, announce });
+
+  /** Brings a stored entry in line with the clip's current reference text and tags. */
+  function syncWithClip(entry: LogEntry, clip: Clip): LogEntry {
+    let e = entry;
+    if (e.referenceText !== clip.referenceText) e = withReference(e, clip.referenceText);
+    if (JSON.stringify(e.tags) !== JSON.stringify(clip.tags)) e = { ...e, tags: { ...clip.tags } };
+    return e;
+  }
+
+  async function addEntry(entry: LogEntry): Promise<number | null> {
+    if (deleted.has(entry.clipId)) return null;
+    const clip = store.get().clips.find((c) => c.id === entry.clipId);
+    const e = clip ? syncWithClip(entry, clip) : entry;
+    const key = await db.addEntry(e);
+    store.set((s) => ({ entries: [...s.entries, { key, entry: e }] }));
+    return key;
+  }
+
+  const runner = new QueueRunner({
+    engine,
+    sessionId: store.get().sessionId,
+    device,
+    backend: () => store.get().backend?.backend ?? "wasm",
+    settings: () => store.get().settings,
+    isRecording: () => store.get().recording,
+    isCached: (id) => models.isCached(id),
+    confirmDownload: async (id) => {
+      const entry = getEntry(id);
+      const mb = entry.approxSizeMb?.[store.get().backend?.backend ?? "wasm"];
+      const ok = await confirmDialog(
+        "Download model?",
+        `${entry.label} is not stored on this device. Download it now${mb ? ` (about ${mb} MB)` : ""}? Queued runs wait until the download finishes.`,
+        "Download",
+      );
+      if (ok) await models.ensurePersistence();
+      else announce(`${entry.label} was not downloaded. Its runs are marked as declined.`);
+      return ok;
+    },
+    store: {
+      getClip: async (id) => (deleted.has(id) ? undefined : db.getClip(id)),
+      addEntry,
+      setInProgress: db.setInProgress,
+    },
+  });
+
+  runner.on("run", (run) => {
+    if (deleted.has(run.clipId)) return;
+    store.set((s) => ({ runs: { ...s.runs, [runKey(run.clipId, run.model)]: run } }));
+    if (run.status === "done" || run.status === "error") {
+      const clip = store.get().clips.find((c) => c.id === run.clipId);
+      const label = getEntry(run.model).label;
+      announce(
+        run.status === "done"
+          ? `Clip ${clip?.index ?? ""}: ${label} finished.`
+          : `Clip ${clip?.index ?? ""}: ${label} failed. ${run.entry?.error?.message ?? ""}`,
+      );
+    }
+  });
+  runner.on("idle", () => {
+    announce("All queued runs have finished.");
+    void models.refresh();
+  });
+
+  function updateSettings(patch: Partial<Settings>): void {
+    const settings = { ...store.get().settings, ...patch };
+    saveSettings(settings);
+    store.set({ settings });
+  }
+
+  function toggleModel(id: ModelId): void {
+    const selected = store.get().settings.selectedModels;
+    const next = selected.includes(id) ? selected.filter((m) => m !== id) : [...selected, id];
+    updateSettings({ selectedModels: MODEL_IDS.filter((m) => next.includes(m)) });
+  }
+
+  const recording = createRecordingController({
+    store,
+    announce,
+    device,
+    saveClip: async (clip) => {
+      await db.putClip(clip);
+      store.set((s) => ({ clips: [...s.clips, clip] }));
+      runner.enqueue(clip, clip.models);
+      models.startRunner();
+    },
+    addEntry: async (e) => {
+      await addEntry(e);
+    },
+  });
+
+  const clipActions = createClipActions({
+    store,
+    runner,
+    announce,
+    deleted,
+    startRunner: () => models.startRunner(),
+    syncWithClip,
+  });
+
+  async function clearEverything(): Promise<void> {
+    if (store.get().recording) {
+      announce("Stop recording before clearing.");
+      return;
+    }
+    const ok = await confirmDialog(
+      "Clear all clips and logs?",
+      "This deletes every clip and log entry stored on this device. Export first if you need them. Downloaded models are kept.",
+      "Clear all",
+      { danger: true },
+    );
+    if (!ok) return;
+    for (const c of store.get().clips) {
+      deleted.add(c.id);
+      runner.remove(c.id);
+    }
+    clipActions.stopPlayback();
+    await db.clearAll();
+    store.set({ clips: [], entries: [], runs: {} });
+    announce("All clips and logs were cleared.");
+    clipsHeading.focus();
+  }
+
+  // Layout (spec section 14).
+  const panels = {
+    models: createModelsPanel(store, {
+      download: (id) => void models.download(id),
+      remove: (id) => void models.remove(id),
+      removeAll: () => void models.removeAll(),
+      blockedReason: () => models.blockedReason(),
+    }),
+    settings: createSettingsPanel(store, updateSettings),
+    info: createInfoPanel(store),
+    summary: createSummaryPanel(store),
+  };
+  const navButton = (label: string, onclick: () => void) =>
+    h("button", { type: "button", class: "button button-quiet", onclick }, label);
+  const clipsHeading = h("h2", { id: "clips-heading", tabindex: -1 }, "Clips");
+  root.replaceChildren(
+    h(
+      "header",
+      { class: "app-header" },
+      h("h1", null, "Speech-to-Text Comparison"),
+      h(
+        "nav",
+        { "aria-label": "Panels" },
+        navButton("Models", () => panels.models.open()),
+        navButton("Settings", () => panels.settings.open()),
+        navButton("Info", () => panels.info.open()),
+        navButton("Summary", () => panels.summary.open()),
+        navButton("Export", () => void openExport(store, announce)),
+      ),
+    ),
+    createModelSelect(store, toggleModel),
+    createMic(store, () => recording.toggle()),
+    status,
+    h(
+      "section",
+      { class: "clips", "aria-labelledby": "clips-heading" },
+      h(
+        "div",
+        { class: "clips-header" },
+        clipsHeading,
+        h("button", { type: "button", class: "button button-danger", onclick: () => void clearEverything() }, "Clear all"),
+      ),
+      createClipList(store, clipActions.actions),
+    ),
+  );
+  clipActions.setFallbackFocus(clipsHeading);
+
+  // Start-up: device, backend, crash recovery, then restore or clear an earlier session.
+  announce("Preparing.");
+  const [deviceInfo, backend] = await Promise.all([getDeviceInfo(), detectBackend()]);
+  store.set({ device: deviceInfo, backend });
+  const recovered = await db.recoverCrash(deviceInfo);
+  const clips = await db.listClips();
+  let restored = clips.length > 0;
+  if (clips.length > 0) {
+    const choice = await choiceDialog(
+      "Previous session found",
+      `${clips.length} ${clips.length === 1 ? "clip" : "clips"} from an earlier session are stored on this device. Restore them, or clear all clips and logs.`,
+      [
+        { value: "restore", label: "Restore", primary: true },
+        { value: "clear", label: "Clear all", danger: true },
+      ],
+      null,
+    );
+    // Escape keeps the data: restoring is the safe default.
+    if (choice === "clear") {
+      await db.clearAll();
+      restored = false;
+    }
+  }
+  if (restored) {
+    store.set({ clips: await db.listClips(), entries: await db.listEntries() });
+  }
+  store.set({ micBusy: false });
+  if (recovered && restored) {
+    announce(`A ${getEntry(recovered.model).label} run was interrupted when the page closed. It is logged as a crash.`);
+  } else {
+    const n = clips.length;
+    announce(restored ? `${n} ${n === 1 ? "clip" : "clips"} restored. Ready to record.` : "Ready to record.");
+  }
+  await models.refresh();
+}
