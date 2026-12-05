@@ -1,0 +1,432 @@
+import "fake-indexeddb/auto";
+import { beforeEach, describe, expect, it } from "vitest";
+import { encodeWav } from "../../src/audio/wav";
+import { EngineError, type WhisperEngine } from "../../src/engines/whisper/whisper-engine";
+import type { SttEvent } from "../../src/engines/types";
+import type { DeviceInfo, LogEntry } from "../../src/log/schema";
+import { QueueRunner, type ReplayEngine, type RunState } from "../../src/queue/runner";
+import { clearAll, deleteClip, getInProgress, listEntries, putClip } from "../../src/store/db";
+import { DEFAULT_SETTINGS, DEFAULT_TAGS, type Clip, type ModelId, type Settings } from "../../src/types";
+
+const device: DeviceInfo = {
+  userAgent: "ua", platform: "p", memoryGb: null, cores: null, webgpu: false, gpuAdapter: null, storagePersisted: false,
+};
+
+// Compile-time check: the real engine satisfies the runner's engine surface.
+const _whisperIsReplay: (e: WhisperEngine) => ReplayEngine = (e) => e;
+void _whisperIsReplay;
+
+const TINY: ModelId = "whisper-tiny.en";
+const BASE: ModelId = "whisper-base.en";
+
+function makeClip(id: string, index: number): Clip {
+  return {
+    id, sessionId: "s1", index, createdAt: "2026-12-05T00:00:00Z",
+    wav: encodeWav(new Float32Array(32000).fill(0.1), 16000),
+    stats: { durationMs: 2000, peak: 0.1, rmsDbfs: -20, clipped: false, tooQuiet: false },
+    capture: { echoCancellation: null, noiseSuppression: null, autoGainControl: null, sampleRate: 16000, nativeSampleRate: 48000 },
+    referenceText: "hello", tags: { ...DEFAULT_TAGS }, models: [TINY, BASE],
+  };
+}
+
+type Hook = (call: { n: number; model: ModelId | null; audio: Float32Array; timeoutMs: number }) => void | Promise<void>;
+
+class FakeEngine implements ReplayEngine {
+  loadedModel: ModelId | null = null;
+  backend: "webgpu" | "wasm" | null = null;
+  dtype: Record<string, string> | null = null;
+  threads: number | null = null;
+  calls: string[] = [];
+  loads: ModelId[] = [];
+  transcribeCount = 0;
+  onTranscribe: Hook | null = null;
+  private listeners = new Map<string, ((e: SttEvent) => void)[]>();
+
+  async load(id: ModelId, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }> {
+    this.calls.push(`load:${id}`);
+    this.loads.push(id);
+    onProgress?.(50, 100);
+    this.loadedModel = id;
+    this.backend = "wasm";
+    this.dtype = { encoder_model: "q8", decoder_model_merged: "q8" };
+    this.threads = 4;
+    return { loadMs: 123 };
+  }
+
+  async transcribe(audio: Float32Array, opts: { durationMs: number; timeoutMs: number }) {
+    const n = this.transcribeCount++;
+    this.calls.push(`transcribe:${this.loadedModel}:${audio.length}`);
+    if (this.onTranscribe) await this.onTranscribe({ n, model: this.loadedModel, audio, timeoutMs: opts.timeoutMs });
+    this.emit({ type: "interim", text: "hel", tMs: 1 });
+    this.emit({ type: "interim", text: "hello", tMs: 2 });
+    this.emit({ type: "final", text: "hello", tMs: 10 });
+    return { text: "hello", generateMs: 5, processingMs: 10, firstTextMs: 1 };
+  }
+
+  async unload(): Promise<void> {
+    this.calls.push("unload");
+    this.loadedModel = null;
+  }
+
+  on(event: "interim" | "final" | "error", cb: (e: SttEvent) => void): void {
+    this.listeners.set(event, [...(this.listeners.get(event) ?? []), cb]);
+  }
+
+  private emit(e: SttEvent): void {
+    for (const cb of this.listeners.get(e.type) ?? []) cb(e);
+  }
+}
+
+interface Harness {
+  engine: FakeEngine;
+  runner: QueueRunner;
+  states: RunState[];
+  confirms: ModelId[];
+  recording: { value: boolean };
+  settings: Settings;
+}
+
+function makeRunner(opts: {
+  cached?: (id: ModelId) => boolean;
+  confirm?: (id: ModelId) => boolean;
+  settings?: Partial<Settings>;
+} = {}): Harness {
+  const engine = new FakeEngine();
+  const confirms: ModelId[] = [];
+  const recording = { value: false };
+  const settings: Settings = { ...DEFAULT_SETTINGS, ...opts.settings };
+  const runner = new QueueRunner({
+    engine,
+    sessionId: "s1",
+    device: () => device,
+    settings: () => settings,
+    isRecording: () => recording.value,
+    isCached: async (id) => (opts.cached ? opts.cached(id) : false),
+    confirmDownload: async (id) => {
+      confirms.push(id);
+      return opts.confirm ? opts.confirm(id) : true;
+    },
+    rand: () => 0.5,
+  });
+  const states: RunState[] = [];
+  runner.on("run", (s) => states.push({ ...s }));
+  return { engine, runner, states, confirms, recording, settings };
+}
+
+function runToIdle(runner: QueueRunner): Promise<void> {
+  return new Promise((resolve) => {
+    runner.on("idle", () => resolve());
+    runner.start();
+  });
+}
+
+async function entries(): Promise<LogEntry[]> {
+  return (await listEntries()).map((e) => e.entry);
+}
+
+const measured = (es: LogEntry[]) => es.filter((e) => !e.run.warmup);
+const warmups = (es: LogEntry[]) => es.filter((e) => e.run.warmup);
+
+let c1: Clip;
+let c2: Clip;
+let c3: Clip;
+
+beforeEach(async () => {
+  await clearAll();
+  c1 = makeClip("c1", 1);
+  c2 = makeClip("c2", 2);
+  c3 = makeClip("c3", 3);
+  for (const c of [c1, c2, c3]) await putClip(c);
+});
+
+describe("QueueRunner", () => {
+  it("processes two clips x two models with exactly two loads", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY, BASE]);
+    h.runner.enqueue(c2, [TINY, BASE]);
+    await runToIdle(h.runner);
+    expect(h.engine.loads).toHaveLength(2);
+    expect(new Set(h.engine.loads)).toEqual(new Set([TINY, BASE]));
+    const es = measured(await entries());
+    expect(es).toHaveLength(4);
+    const batchIds = new Set(es.map((e) => e.run.batchId));
+    expect(batchIds.size).toBe(1);
+    expect([...batchIds][0]).toMatch(/[0-9a-f-]{36}/);
+    for (const e of es) {
+      expect(e.error).toBeNull();
+      expect(e.finalText).toBe("hello");
+      expect(e.mode).toBe("replay");
+      expect(e.engine).toBe("whisper-local");
+      expect(e.backend).toBe("wasm");
+      expect(e.backendDetail.threads).toBe(4);
+      expect(e.timings.processingMs).toBe(10);
+      expect(e.timings.generateMs).toBe(5);
+      expect(e.timings.firstTextMs).toBe(1);
+      expect(e.versions.model).toMatch(/^onnx-community\/whisper-(tiny|base)\.en@[0-9a-f]{40}$/);
+      expect(e.events.map((ev) => ev.type)).toEqual(["interim", "interim", "final"]);
+      expect(e.output.interimCount).toBe(2);
+    }
+    // Model order: position within the batch; clip index: position within the model's run.
+    const firstModel = h.engine.loads[0];
+    expect(es.filter((e) => e.model === firstModel).map((e) => [e.clipId, e.run.order, e.run.clipIndex])).toEqual([
+      ["c1", 0, 0],
+      ["c2", 0, 1],
+    ]);
+    expect(es.filter((e) => e.model !== firstModel).every((e) => e.run.order === 1)).toBe(true);
+    // Each model is loaded once and runs all its clips before the next model loads.
+    const loadIdx = h.engine.calls.findIndex((c, i) => i > 0 && c.startsWith("load:"));
+    expect(h.engine.calls.slice(0, loadIdx).filter((c) => c.startsWith("transcribe:"))).toHaveLength(3);
+    const done = h.states.filter((s) => s.status === "done");
+    expect(done).toHaveLength(4);
+    expect(done.every((s) => s.entry !== undefined)).toBe(true);
+  });
+
+  it("first measured run after each load is preceded by a warm-up entry", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY, BASE]);
+    h.runner.enqueue(c2, [TINY, BASE]);
+    await runToIdle(h.runner);
+    const es = await entries();
+    expect(warmups(es)).toHaveLength(2);
+    for (const model of [TINY, BASE]) {
+      const forModel = es.filter((e) => e.model === model);
+      expect(forModel[0]?.run.warmup).toBe(true);
+      expect(forModel[0]?.clipId).toBe("c1");
+      expect(forModel[1]?.run.warmup).toBe(false);
+      expect(forModel[1]?.timings.modelLoad).toBe("cold");
+      expect(forModel[1]?.timings.modelLoadMs).toBe(123);
+      expect(forModel[2]?.timings.modelLoad).toBe("none");
+      expect(forModel[2]?.timings.modelLoadMs).toBeNull();
+    }
+    // Warm-up runs on 1 s of silence, right after each load.
+    h.engine.calls.forEach((c, i) => {
+      if (c.startsWith("load:")) expect(h.engine.calls[i + 1]).toBe(`transcribe:${c.slice(5)}:16000`);
+    });
+  });
+
+  it("logs modelLoad cached when the model was cached before loading", async () => {
+    const h = makeRunner({ cached: () => true });
+    h.runner.enqueue(c1, [TINY]);
+    await runToIdle(h.runner);
+    expect(h.confirms).toEqual([]);
+    const [e] = measured(await entries());
+    expect(e?.timings.modelLoad).toBe("cached");
+  });
+
+  it("already-loaded model logs modelLoad \"none\"", async () => {
+    const h = makeRunner({ cached: () => true });
+    await h.engine.load(TINY);
+    h.engine.loads = [];
+    h.runner.enqueue(c1, [TINY]);
+    await runToIdle(h.runner);
+    expect(h.engine.loads).toEqual([]);
+    const es = await entries();
+    expect(warmups(es)).toHaveLength(0);
+    expect(es).toHaveLength(1);
+    expect(es[0]?.timings.modelLoad).toBe("none");
+    expect(es[0]?.timings.modelLoadMs).toBeNull();
+  });
+
+  it("declined download yields error entries and continues to next model", async () => {
+    const h = makeRunner({ cached: (id) => id === TINY, confirm: (id) => id !== BASE });
+    h.runner.enqueue(c1, [TINY, BASE]);
+    h.runner.enqueue(c2, [TINY, BASE]);
+    await runToIdle(h.runner);
+    expect(h.confirms).toEqual([BASE]);
+    expect(h.engine.loads).toEqual([TINY]);
+    const es = measured(await entries());
+    const base = es.filter((e) => e.model === BASE);
+    expect(base.map((e) => e.clipId)).toEqual(["c1", "c2"]);
+    for (const e of base) {
+      expect(e.error).toEqual({ kind: "other", message: "Download declined" });
+      expect(e.finalText).toBe("");
+    }
+    expect(es.filter((e) => e.model === TINY && e.error === null)).toHaveLength(2);
+    expect(h.states.filter((s) => s.model === BASE && s.status === "error")).toHaveLength(2);
+  });
+
+  it("asks to confirm a download once per model per batch", async () => {
+    const h = makeRunner({ confirm: () => true });
+    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c2, [TINY]);
+    await runToIdle(h.runner);
+    expect(h.confirms).toEqual([TINY]);
+  });
+
+  it("clip enqueued mid-batch waits for next batch", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY, BASE]);
+    h.engine.onTranscribe = ({ n }) => {
+      if (n === 1) h.runner.enqueue(c3, [TINY, BASE]); // during the first measured run
+    };
+    await runToIdle(h.runner);
+    const es = measured(await entries());
+    expect(es).toHaveLength(4);
+    const b1 = es.filter((e) => e.clipId === "c1").map((e) => e.run.batchId);
+    const b2 = es.filter((e) => e.clipId === "c3").map((e) => e.run.batchId);
+    expect(new Set(b1).size).toBe(1);
+    expect(new Set(b2).size).toBe(1);
+    expect(b1[0]).not.toBe(b2[0]);
+    // All c1 runs finished before any c3 run.
+    expect(es.map((e) => e.clipId)).toEqual(["c1", "c1", "c3", "c3"]);
+    // The loaded model goes first in the next batch and is not reloaded.
+    expect(h.engine.loads).toHaveLength(3);
+    const c3first = es[2];
+    expect(c3first?.timings.modelLoad).toBe("none");
+    expect(h.states.some((s) => s.clipId === "c3" && s.status === "queued")).toBe(true);
+  });
+
+  it("concurrentRecording true when isRecording returns true", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c2, [TINY]);
+    // Recording starts during the c1 run (true only at its end) and is still on for c2 (true at start).
+    h.engine.onTranscribe = ({ n }) => {
+      if (n === 1) h.recording.value = true;
+    };
+    await runToIdle(h.runner);
+    const es = measured(await entries());
+    expect(es.map((e) => [e.clipId, e.run.concurrentRecording])).toEqual([
+      ["c1", true],
+      ["c2", true],
+    ]);
+  });
+
+  it("concurrentRecording false when not recording", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY]);
+    await runToIdle(h.runner);
+    const es = await entries();
+    expect(es.every((e) => e.run.concurrentRecording === false)).toBe(true);
+  });
+
+  it("timeout error is logged and next run reloads", async () => {
+    // Cached once downloaded by the first load.
+    const h: Harness = makeRunner({ cached: (id) => h.engine.loads.includes(id) });
+    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c2, [TINY]);
+    h.runner.enqueue(c3, [TINY]);
+    const timeouts: number[] = [];
+    h.engine.onTranscribe = ({ n, timeoutMs }) => {
+      timeouts.push(timeoutMs);
+      // n=0 warm-up, n=1 c1, n=2 c2. The fake keeps loadedModel set, so the runner must force the reload.
+      if (n === 2) throw new EngineError("timeout", "No result after 60000 ms");
+    };
+    await runToIdle(h.runner);
+    expect(h.engine.loads).toEqual([TINY, TINY]);
+    const es = await entries();
+    const m = measured(es);
+    expect(m.map((e) => [e.clipId, e.error?.kind ?? null])).toEqual([
+      ["c1", null],
+      ["c2", "timeout"],
+      ["c3", null],
+    ]);
+    expect(m[1]?.error?.message).toBe("No result after 60000 ms");
+    expect(m[1]?.finalText).toBe("");
+    expect(m[1]?.timings.processingMs).toBeNull();
+    expect(m[1]?.timings.rtf).toBeNull();
+    expect(m[2]?.timings.modelLoad).toBe("cached");
+    expect(m[2]?.timings.modelLoadMs).toBe(123);
+    expect(warmups(es).map((e) => e.clipId)).toEqual(["c1", "c3"]);
+    // max(60000, 30 * 2000) for measured runs.
+    expect(timeouts[1]).toBe(60000);
+    expect(h.states.some((s) => s.clipId === "c2" && s.status === "error")).toBe(true);
+  });
+
+  it("non-EngineError exceptions are logged as kind other", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY]);
+    h.engine.onTranscribe = ({ n }) => {
+      if (n === 1) throw new Error("boom");
+    };
+    await runToIdle(h.runner);
+    const [e] = measured(await entries());
+    expect(e?.error).toEqual({ kind: "other", message: "boom" });
+  });
+
+  it("uses the timeout multiplier for long clips", async () => {
+    const h = makeRunner({ settings: { timeoutMinMs: 1000, timeoutMultiplier: 3 } });
+    h.runner.enqueue(c1, [TINY]);
+    const timeouts: number[] = [];
+    h.engine.onTranscribe = ({ timeoutMs }) => void timeouts.push(timeoutMs);
+    await runToIdle(h.runner);
+    expect(timeouts).toEqual([3000, 6000]);
+  });
+
+  it("removed clip is skipped", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c2, [TINY]);
+    h.runner.enqueue(c3, [TINY]);
+    h.runner.remove("c2");
+    await deleteClip("c3");
+    await runToIdle(h.runner);
+    const es = await entries();
+    expect(es.map((e) => e.clipId)).toEqual(["c1", "c1"]);
+  });
+
+  it("in-progress marker is cleared after each run", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c2, [TINY]);
+    const markers: (string | null)[] = [];
+    h.engine.onTranscribe = async ({ n }) => {
+      const m = await getInProgress();
+      markers.push(m?.clipId ?? null);
+      if (n === 1) {
+        expect(m?.model).toBe(TINY);
+        expect(m?.backend).toBe("wasm");
+        expect(m?.revision).toMatch(/^onnx-community\/whisper-tiny\.en@[0-9a-f]{40}$/);
+      }
+      if (n === 2) throw new EngineError("crash", "worker died");
+    };
+    await runToIdle(h.runner);
+    // Warm-up runs without a marker; each measured run has its own; none left after.
+    expect(markers).toEqual([null, "c1", "c2"]);
+    expect(await getInProgress()).toBeNull();
+  });
+
+  it("emits loading progress, interim text and done states", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY]);
+    await runToIdle(h.runner);
+    const statuses = h.states.map((s) => s.status);
+    expect(statuses[0]).toBe("queued");
+    expect(h.states.filter((s) => s.status === "loading").map((s) => s.progress)).toEqual([0, 0.5]);
+    expect(statuses).toContain("running");
+    expect(h.states.filter((s) => s.status === "running").map((s) => s.interimText)).toContain("hello");
+    expect(statuses.at(-1)).toBe("done");
+  });
+
+  it("ignores duplicate enqueues and web-speech, and start is idempotent", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY, "web-speech"]);
+    h.runner.enqueue(c1, [TINY]);
+    let idles = 0;
+    h.runner.on("idle", () => idles++);
+    h.runner.start();
+    expect(h.runner.isRunning).toBe(true);
+    await runToIdle(h.runner);
+    expect(h.runner.isRunning).toBe(false);
+    expect(idles).toBe(1);
+    expect(h.engine.loads).toEqual([TINY]);
+    expect(measured(await entries())).toHaveLength(1);
+  });
+
+  it("unloads after the batch when the setting is on", async () => {
+    const h = makeRunner({ settings: { unloadAfterBatch: true } });
+    h.runner.enqueue(c1, [TINY]);
+    await runToIdle(h.runner);
+    expect(h.engine.calls.at(-1)).toBe("unload");
+    expect(h.engine.loadedModel).toBeNull();
+  });
+
+  it("uses the stored reference text at run time", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TINY]);
+    await putClip({ ...c1, referenceText: "goodbye" });
+    await runToIdle(h.runner);
+    const [e] = measured(await entries());
+    expect(e?.referenceText).toBe("goodbye");
+  });
+});
