@@ -34,6 +34,18 @@ export function createStore<S>(initial: S): Store<S> {
   };
 }
 
+/** Resolves once `pred` holds for the store's state (at once if it already does). */
+export function waitUntil<S>(store: Store<S>, pred: (s: S) => boolean): Promise<void> {
+  if (pred(store.get())) return Promise.resolve();
+  return new Promise((resolve) => {
+    const unsubscribe = store.subscribe((s) => {
+      if (!pred(s)) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
 export interface ModelState {
   cached: boolean;
   bytes: number;

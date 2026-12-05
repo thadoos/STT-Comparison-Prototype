@@ -5,7 +5,7 @@ import { syncWithClip } from "./log/entry";
 import type { DeviceInfo, LogEntry } from "./log/schema";
 import { getEntry } from "./models/catalogue";
 import { QueueRunner } from "./queue/runner";
-import { createStore, runKey, type AppState, type ModelState, type Store } from "./state/store";
+import { createStore, runKey, waitUntil, type AppState, type ModelState, type Store } from "./state/store";
 import * as db from "./store/db";
 import { loadSettings, saveSettings } from "./store/settings";
 import { MODEL_IDS, type Clip, type ModelId, type Settings } from "./types";
@@ -90,6 +90,11 @@ export async function startApp(root: HTMLElement): Promise<void> {
     isCached: (id) => models.isCached(id),
     confirmDownload: async (id) => {
       const entry = getEntry(id);
+      // A modal dialog must not open over a recording in progress.
+      if (store.get().recording) {
+        announce(`${entry.label} is not stored on this device. You will be asked to download it when recording stops.`);
+        await waitUntil(store, (s) => !s.recording);
+      }
       const mb = entry.approxSizeMb?.[store.get().backend?.backend ?? "wasm"];
       const ok = await confirmDialog(
         "Download model?",

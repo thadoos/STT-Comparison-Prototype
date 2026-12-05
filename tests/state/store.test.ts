@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createStore } from "../../src/state/store";
+import { createStore, waitUntil } from "../../src/state/store";
 
 interface S {
   count: number;
@@ -63,5 +63,28 @@ describe("createStore", () => {
     store.set({ count: 1 });
     expect(good).toHaveBeenCalledTimes(1);
     err.mockRestore();
+  });
+});
+
+describe("waitUntil", () => {
+  it("resolves at once when the predicate already holds", async () => {
+    const store = createStore<S>({ count: 0, name: "a" });
+    await expect(waitUntil(store, (s) => s.count === 0)).resolves.toBeUndefined();
+  });
+
+  it("resolves only after the state satisfies the predicate, and unsubscribes", async () => {
+    const store = createStore<S>({ count: 0, name: "a" });
+    let done = false;
+    const p = waitUntil(store, (s) => s.count >= 2).then(() => (done = true));
+    store.set({ count: 1 });
+    await Promise.resolve();
+    expect(done).toBe(false);
+    store.set({ count: 2 });
+    await p;
+    expect(done).toBe(true);
+    const spy = vi.fn();
+    store.subscribe(spy);
+    store.set({ count: 3 });
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });
