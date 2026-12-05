@@ -10,21 +10,24 @@ interface FakeRequest {
 }
 
 /** Runs the generated worker against fake globals and returns its handlers and cache state. */
-function load(urls: string[]) {
+function load(urls: string[], opts: { version?: string; stores?: Map<string, Map<string, unknown>>; offline?: boolean } = {}) {
   const listeners = new Map<string, (e: unknown) => void>();
-  const stores = new Map<string, Map<string, string>>([
-    ["transformers-cache", new Map([["https://huggingface.co/x", "model"]])],
-    [`${CACHE_PREFIX}old`, new Map()],
-  ]);
+  const stores =
+    opts.stores ??
+    new Map<string, Map<string, unknown>>([
+      ["transformers-cache", new Map([["https://huggingface.co/x", "model"]])],
+      [`${CACHE_PREFIX}old`, new Map()],
+    ]);
   const fetched: string[] = [];
   const keyOf = (k: string | FakeRequest) => new URL(typeof k === "string" ? k : k.url, ORIGIN).href.split("?")[0] ?? "";
   const caches = {
     open: async (name: string) => {
-      const store = stores.get(name) ?? new Map<string, string>();
+      const store = stores.get(name) ?? new Map<string, unknown>();
       stores.set(name, store);
       return {
         addAll: async (list: string[]) => list.forEach((u) => store.set(keyOf(u), `cached ${u}`)),
         match: async (k: string | FakeRequest) => store.get(keyOf(k)),
+        put: async (k: string | FakeRequest, v: unknown) => void store.set(keyOf(k), v),
       };
     },
     keys: async () => [...stores.keys()],
@@ -38,9 +41,10 @@ function load(urls: string[]) {
   };
   const fetch = async (r: FakeRequest) => {
     fetched.push(r.url);
+    if (opts.offline) throw new TypeError("offline");
     return `network ${r.url}`;
   };
-  new Function("self", "caches", "fetch", renderServiceWorker(urls, "v1", "/"))(self, caches, fetch);
+  new Function("self", "caches", "fetch", "Response", renderServiceWorker(urls, opts.version ?? "v1", "/"))(self, caches, fetch, Response);
   const run = async (type: string): Promise<void> => {
     let p: Promise<unknown> = Promise.resolve();
     listeners.get(type)?.({ waitUntil: (x: Promise<unknown>) => (p = x) });
@@ -66,32 +70,62 @@ describe("precacheUrls", () => {
 });
 
 describe("generated service worker", () => {
-  it("precaches on install and removes only its own old caches on activate", async () => {
+  it("precaches on install and prunes unknown old caches on activate", async () => {
     const sw = load(["/", "/assets/a.js"]);
     await sw.run("install");
     await sw.run("activate");
-    expect([...sw.stores.keys()].sort()).toEqual([`${CACHE_PREFIX}v1`, "transformers-cache"]);
+    expect([...sw.stores.keys()].sort()).toEqual([`${CACHE_PREFIX}v1`, "stt-meta", "transformers-cache"]);
     expect([...(sw.stores.get(`${CACHE_PREFIX}v1`)?.keys() ?? [])]).toEqual([`${ORIGIN}/`, `${ORIGIN}/assets/a.js`]);
   });
 
-  it("serves precached assets and navigations from the cache", async () => {
+  it("serves precached assets from the cache", async () => {
     const sw = load(["/", "/assets/a.js"]);
     await sw.run("install");
     expect(await sw.request(`${ORIGIN}/assets/a.js`)).toBe("cached /assets/a.js");
-    expect(await sw.request(`${ORIGIN}/?x=1`, { mode: "navigate" })).toBe("cached /");
     expect(sw.fetched).toEqual([]);
   });
 
-  it("falls back to the network for a navigation that is not cached yet", async () => {
+  it("loads navigations from the network first", async () => {
     const sw = load(["/"]);
-    expect(await sw.request(`${ORIGIN}/`, { mode: "navigate" })).toBe(`network ${ORIGIN}/`);
+    await sw.run("install");
+    expect(await sw.request(`${ORIGIN}/?x=1`, { mode: "navigate" })).toBe(`network ${ORIGIN}/?x=1`);
   });
 
-  it("never intercepts cross-origin, non-GET or unlisted requests", async () => {
+  it("falls back to the cached navigation key when offline", async () => {
+    const sw = load(["/"], { offline: true });
+    await sw.run("install");
+    expect(await sw.request(`${ORIGIN}/?x=1`, { mode: "navigate" })).toBe("cached /");
+  });
+
+  it("keeps the previous cache and serves its assets to an old page", async () => {
+    const stores = new Map<string, Map<string, unknown>>([["transformers-cache", new Map([["https://huggingface.co/x", "model"]])]]);
+    const v1 = load(["/", "/assets/old.js"], { version: "v1", stores });
+    await v1.run("install");
+    await v1.run("activate");
+    const v2 = load(["/", "/assets/new.js"], { version: "v2", stores });
+    await v2.run("install");
+    await v2.run("activate");
+    expect(await v2.request(`${ORIGIN}/assets/old.js`)).toBe("cached /assets/old.js");
+    expect(await v2.request(`${ORIGIN}/assets/new.js`)).toBe("cached /assets/new.js");
+    expect(v2.fetched).toEqual([]);
+  });
+
+  it("deletes only caches older than the previous one and never transformers-cache", async () => {
+    const stores = new Map<string, Map<string, unknown>>([["transformers-cache", new Map([["https://huggingface.co/x", "model"]])]]);
+    for (const v of ["v1", "v2", "v3"]) {
+      const sw = load(["/"], { version: v, stores });
+      await sw.run("install");
+      await sw.run("activate");
+    }
+    expect([...stores.keys()].sort()).toEqual([`${CACHE_PREFIX}v2`, `${CACHE_PREFIX}v3`, "stt-meta", "transformers-cache"]);
+    expect(stores.get("transformers-cache")?.get("https://huggingface.co/x")).toBe("model");
+  });
+
+  it("falls back to the network for assets cached nowhere and ignores cross-origin and non-GET", async () => {
     const sw = load(["/", "/assets/a.js"]);
     await sw.run("install");
+    expect(await sw.request(`${ORIGIN}/other.json`)).toBe(`network ${ORIGIN}/other.json`);
     expect(await sw.request("https://huggingface.co/onnx-community/x/resolve/r/model.onnx")).toBe("not intercepted");
     expect(await sw.request(`${ORIGIN}/assets/a.js`, { method: "POST" })).toBe("not intercepted");
-    expect(await sw.request(`${ORIGIN}/other.json`)).toBe("not intercepted");
   });
 });

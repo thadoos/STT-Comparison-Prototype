@@ -18,14 +18,15 @@ export function precacheUrls(files: string[], base: string): string[] {
   return [...new Set(urls)].sort();
 }
 
-/** Source of the service worker: cache-first for the precached same-origin files, nothing else. */
+/** Source of the service worker: network-first navigations, cache-first same-origin assets. */
 export function renderServiceWorker(urls: string[], version: string, base: string): string {
   return `// Generated at build time. Do not edit.
 const CACHE_PREFIX = ${JSON.stringify(CACHE_PREFIX)};
 const CACHE = CACHE_PREFIX + ${JSON.stringify(version)};
 const NAVIGATION_KEY = ${JSON.stringify(base)};
 const PRECACHE = ${JSON.stringify(urls)};
-const PRECACHED = new Set(PRECACHE.map((u) => new URL(u, self.location.href).href));
+const META_CACHE = "stt-meta";
+const META_KEY = "versions";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -34,13 +35,38 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim()),
-  );
+  event.waitUntil(prune().then(() => self.clients.claim()));
 });
+
+// Install order of the versions is kept in a dedicated cache. The current and the immediately
+// previous app cache survive, so a page still open on the old version keeps its lazy assets.
+async function prune() {
+  const meta = await caches.open(META_CACHE);
+  const stored = await meta.match(META_KEY);
+  let order = [];
+  try {
+    order = stored ? await stored.json() : [];
+  } catch (e) {
+    order = [];
+  }
+  order = order.filter((name) => name !== CACHE);
+  order.push(CACHE);
+  const keep = new Set(order.slice(-2));
+  const keys = await caches.keys();
+  await Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && !keep.has(k)).map((k) => caches.delete(k)));
+  await meta.put(META_KEY, new Response(JSON.stringify([...keep])));
+}
+
+// Looks in the current cache first, then in every other app cache. Never touches other caches.
+async function matchApp(request) {
+  const keys = (await caches.keys()).filter((k) => k.startsWith(CACHE_PREFIX));
+  keys.sort((a, b) => (a === CACHE ? -1 : b === CACHE ? 1 : 0));
+  for (const key of keys) {
+    const hit = await (await caches.open(key)).match(request, { ignoreSearch: true });
+    if (hit) return hit;
+  }
+  return undefined;
+}
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
@@ -48,15 +74,14 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   // Cross-origin requests (model files from Hugging Face) are left to the browser.
   if (url.origin !== self.location.origin) return;
-  const navigate = request.mode === "navigate";
-  if (!navigate && !PRECACHED.has(url.origin + url.pathname)) return;
-  event.respondWith(
-    caches
-      .open(CACHE)
-      // Cached responses keep their headers, including COOP and COEP on the page.
-      .then((cache) => cache.match(navigate ? NAVIGATION_KEY : request, { ignoreSearch: true }))
-      .then((hit) => hit || fetch(request)),
-  );
+  if (request.mode === "navigate") {
+    // Network-first so a deploy is picked up at once; the cached page is only the offline fallback.
+    event.respondWith(fetch(request).catch(() => matchApp(NAVIGATION_KEY).then((hit) => hit || Response.error())));
+    return;
+  }
+  // Cached responses keep their headers, including COOP and COEP on the page.
+  // Assets of a previous version (still referenced by an open page) are found in the older cache.
+  event.respondWith(matchApp(request).then((hit) => hit || fetch(request)));
 });
 `;
 }

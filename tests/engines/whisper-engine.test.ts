@@ -49,7 +49,7 @@ describe("WhisperEngine load timeout", () => {
     expect((err as EngineError).kind).toBe("timeout");
     expect(FakeWorker.instances[0]?.terminated).toBe(true);
     expect(engine.loadedModel).toBeNull();
-    expect(LOAD_TIMEOUT_MS).toBe(600000);
+    expect(LOAD_TIMEOUT_MS).toBe(1800000);
   });
 
   it("a load that finishes in time clears the timer", async () => {

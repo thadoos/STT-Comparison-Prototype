@@ -35,7 +35,7 @@ export interface TranscribeResult {
 }
 
 /** A model load (download included) that has not finished after this long is abandoned. */
-export const LOAD_TIMEOUT_MS = 10 * 60 * 1000;
+export const LOAD_TIMEOUT_MS = 30 * 60 * 1000;
 
 type EventType = SttEvent["type"];
 type Listener = (e: SttEvent) => void;
