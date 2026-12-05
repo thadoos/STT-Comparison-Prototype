@@ -249,6 +249,7 @@ Shown on screen and logged: user agent (and `userAgentData` where available), pl
 - Netlify. `netlify.toml` sets `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` for WASM multi-threading. The builder confirms Hugging Face model downloads still work under these headers. If they do not, remove both headers for all browsers (single-threaded WASM everywhere) rather than isolating per browser, so timings stay comparable across devices. The thread count is logged either way.
 - The Vite dev server sets the same headers.
 - Phone testing during development: a tunnel (Cloudflare Tunnel or ngrok) or Netlify deploy previews.
+- Offline use: production builds register a service worker (`sw.js`, generated at build time) that precaches the app files (page, scripts, styles, worklet, worker and the self-hosted ONNX Runtime files) and serves them cache-first. It handles same-origin GET requests only; model files stay in the Transformers.js cache, which the service worker never reads or deletes.
 
 ## 17. Project structure (proposed)
 
