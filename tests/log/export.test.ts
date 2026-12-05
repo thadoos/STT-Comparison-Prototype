@@ -107,11 +107,13 @@ describe("exportFilename", () => {
 });
 
 describe("buildZip", () => {
-  it("contains log.json, log.csv and audio/clip-001.wav", async () => {
-    const blob = await buildZip([makeEntry()], [makeClip(1)]);
+  it("contains log.json, log.csv and the clip at audio/<audio.file>", async () => {
+    const entry = makeEntry();
+    const blob = await buildZip([entry], [makeClip(1)]);
     const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
-    expect(Object.keys(files).sort()).toEqual(["audio/clip-001.wav", "log.csv", "log.json"]);
-    expect(Array.from(files["audio/clip-001.wav"] ?? [])).toEqual([1, 2, 3, 4]);
+    expect(entry.audio.file).toBe("clip-001-c1.wav");
+    expect(Object.keys(files).sort()).toEqual(["audio/clip-001-c1.wav", "log.csv", "log.json"]);
+    expect(Array.from(files[`audio/${entry.audio.file}`] ?? [])).toEqual([1, 2, 3, 4]);
     expect(JSON.parse(strFromU8(files["log.json"] ?? new Uint8Array()))).toHaveLength(1);
   });
 });

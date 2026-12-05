@@ -26,6 +26,11 @@ export interface BuildEntryInput {
   referenceText?: string;
 }
 
+/** The clip's WAV name in exports: `clip-NNN-<first 8 chars of clip id>.wav`, unique across sessions. */
+export function clipFileName(clip: Pick<Clip, "id" | "index">): string {
+  return `clip-${String(clip.index).padStart(3, "0")}-${clip.id.slice(0, 8)}.wav`;
+}
+
 export function buildEntry(input: BuildEntryInput): LogEntry {
   const { clip } = input;
   const { processingMs } = input.timings;
@@ -34,7 +39,7 @@ export function buildEntry(input: BuildEntryInput): LogEntry {
     peak: clip.stats.peak,
     clipped: clip.stats.clipped,
     tooQuiet: clip.stats.tooQuiet,
-    file: `clip-${String(clip.index).padStart(3, "0")}.wav`,
+    file: clipFileName(clip),
   };
   const referenceText = input.referenceText ?? clip.referenceText;
   const rtf =

@@ -53,8 +53,9 @@ describe("buildEntry", () => {
     expect(r.referenceText).toBe("turn on the lamp");
     expect(r.accuracy.wer).toBe(0.25);
   });
-  it("audio.file is clip-007.wav for index 7", () => {
-    expect(buildEntry(makeInput({ clip: makeClip(7) })).audio.file).toBe("clip-007.wav");
+  it("audio.file is clip-007-<first 8 chars of the clip id>.wav for index 7", () => {
+    const clip = { ...makeClip(7), id: "0123abcd-ef45-6789-0000-111122223333" };
+    expect(buildEntry(makeInput({ clip })).audio.file).toBe("clip-007-0123abcd.wav");
   });
   it("entry JSON has exactly the 13.1 top-level keys", () => {
     const keys = Object.keys(JSON.parse(JSON.stringify(buildEntry(makeInput())))).sort();

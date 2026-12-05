@@ -1,5 +1,6 @@
 import { strToU8, zipSync, type Zippable } from "fflate";
 import type { Clip } from "../types";
+import { clipFileName } from "./entry";
 import type { LogEntry } from "./schema";
 
 /** Dotted leaf paths of LogEntry in schema order. `events` and `backendDetail.dtype` are JSON cells. */
@@ -106,7 +107,7 @@ export async function buildZip(entries: LogEntry[], clips: Clip[]): Promise<Blob
     "log.csv": strToU8(toCsv(entries)),
   };
   for (const clip of clips) {
-    const name = `audio/clip-${String(clip.index).padStart(3, "0")}.wav`;
+    const name = `audio/${clipFileName(clip)}`;
     files[name] = [new Uint8Array(await clip.wav.arrayBuffer()), { level: 0 }];
   }
   const zipped = zipSync(files);

@@ -191,7 +191,7 @@ One entry per clip per engine run. The schema from the requirements (`docs/requi
   "mode": "replay | live-only",
   "device": { "userAgent": "...", "platform": "...", "memoryGb": 8, "cores": 8, "webgpu": true, "gpuAdapter": "...", "storagePersisted": true },
   "capture": { "echoCancellation": true, "noiseSuppression": true, "autoGainControl": true, "sampleRate": 16000, "nativeSampleRate": 48000 },
-  "audio": { "durationMs": 0, "peak": 0, "clipped": false, "tooQuiet": false, "file": "clip-001.wav" },
+  "audio": { "durationMs": 0, "peak": 0, "clipped": false, "tooQuiet": false, "file": "clip-001-0f3c9a2b.wav" },
   "run": { "batchId": "...", "order": 1, "clipIndex": 1, "warmup": false, "concurrentRecording": false, "timestamp": "..." },
   "referenceText": "optional",
   "events": [{ "type": "interim|final|error|status", "tMs": 0, "text": "..." }],
@@ -212,6 +212,7 @@ Tags are fixed lists, enforced in the UI and validated: `condition` is one of `n
 
 - Explicit, behind a short consent notice stating what is exported and that nothing is uploaded.
 - Formats: JSON (array of entries), CSV (flattened, one row per entry), WAV (all clips), or one ZIP with all three (via a small zip library such as `fflate`).
+- Each clip's WAV file is named `clip-NNN-<first 8 characters of clipId>.wav` (NNN is the clip index), so names stay unique across sessions. `audio.file` holds this name, and the ZIP stores the file at `audio/<audio.file>`.
 
 ## 14. UI
 
