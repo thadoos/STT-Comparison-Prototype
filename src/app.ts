@@ -4,13 +4,14 @@ import { WhisperEngine } from "./engines/whisper/whisper-engine";
 import { syncWithClip } from "./log/entry";
 import type { DeviceInfo, LogEntry } from "./log/schema";
 import { getEntry } from "./models/catalogue";
-import { QueueRunner } from "./queue/runner";
+import { QueueRunner, type RunState } from "./queue/runner";
 import { createStore, runKey, waitUntil, type AppState, type ModelState, type Store } from "./state/store";
 import * as db from "./store/db";
 import { loadSettings, saveSettings } from "./store/settings";
 import { MODEL_IDS, type Clip, type ModelId, type Settings } from "./types";
 import { createClipActions } from "./ui/clip-actions";
 import { createClipList } from "./ui/clip-list";
+import { createFrameBatcher } from "./ui/frame-batch";
 import { choiceDialog, confirmDialog } from "./ui/dialog";
 import { h } from "./ui/dom";
 import { exportBlockedReason, openExport } from "./ui/export-dialog";
@@ -113,9 +114,26 @@ export async function startApp(root: HTMLElement): Promise<void> {
     },
   });
 
+  /** Interim text arrives per token; it reaches the store at most once per animation frame. */
+  const interimRuns = createFrameBatcher<RunState>((queued) => {
+    store.set((s) => {
+      const runs = { ...s.runs };
+      for (const [key, run] of queued) if (!deleted.has(run.clipId)) runs[key] = run;
+      return { runs };
+    });
+  });
+
   runner.on("run", (run) => {
     if (deleted.has(run.clipId)) return;
-    store.set((s) => ({ runs: { ...s.runs, [runKey(run.clipId, run.model)]: run } }));
+    const key = runKey(run.clipId, run.model);
+    const current = store.get().runs[key];
+    if (run.status === "running" && current?.status === "running") {
+      interimRuns.push(key, run);
+      return;
+    }
+    // Any other change applies at once and supersedes queued interim text for the run.
+    interimRuns.drop(key);
+    store.set((s) => ({ runs: { ...s.runs, [key]: run } }));
     if (run.status === "done" || run.status === "error") {
       const clip = store.get().clips.find((c) => c.id === run.clipId);
       const label = getEntry(run.model).label;
