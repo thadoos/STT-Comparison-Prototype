@@ -66,6 +66,7 @@ export const CSV_COLUMNS: readonly string[] = [
   "error.message",
   "versions.app",
   "versions.transformers",
+  "versions.onnxruntime",
   "versions.model",
   "versions.normaliser",
 ];

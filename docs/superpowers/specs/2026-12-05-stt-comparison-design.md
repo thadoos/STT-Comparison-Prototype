@@ -175,7 +175,7 @@ An engine registry maps engine and model IDs to factories. Adding an engine mean
 
 ### 13.1 Log schema
 
-One entry per clip per engine run. The schema from the requirements (`docs/requirements.md`, section 8) is kept unchanged. Added fields: `schemaVersion`, `backendDetail`, `device.platform`, `device.gpuAdapter`, `device.storagePersisted`, `capture.nativeSampleRate`, `audio.tooQuiet`, `run.batchId`, `run.clipIndex`, `run.concurrentRecording`, `timings.generateMs`, `timings.modelLoad`, `output`, `accuracy.cer`, `accuracy.exactMatch`, `versions.normaliser`. No field may change meaning once data is collected; changes increment `schemaVersion`.
+One entry per clip per engine run. The schema from the requirements (`docs/requirements.md`, section 8) is kept unchanged. Added fields: `schemaVersion`, `backendDetail`, `device.platform`, `device.gpuAdapter`, `device.storagePersisted`, `capture.nativeSampleRate`, `audio.tooQuiet`, `run.batchId`, `run.clipIndex`, `run.concurrentRecording`, `timings.generateMs`, `timings.modelLoad`, `output`, `accuracy.cer`, `accuracy.exactMatch`, `versions.onnxruntime`, `versions.normaliser`. `versions.app` identifies the build as `<package version>+<commit>` (Netlify `COMMIT_REF`, else the local git commit with `-dirty` for uncommitted changes, else `unknown`). No field may change meaning once data is collected; changes increment `schemaVersion`.
 
 ```json
 {
@@ -200,7 +200,7 @@ One entry per clip per engine run. The schema from the requirements (`docs/requi
   "output": { "interimCount": 0, "revisions": 0, "confidence": null, "suspectEmpty": false },
   "accuracy": { "wer": null, "subs": null, "dels": null, "ins": null, "cer": null, "exactMatch": null },
   "error": null,
-  "versions": { "app": "...", "transformers": "...", "model": "...", "normaliser": "..." }
+  "versions": { "app": "0.1.0+a1b2c3d", "transformers": "4.3.2", "onnxruntime": "...", "model": "...", "normaliser": "..." }
 }
 ```
 

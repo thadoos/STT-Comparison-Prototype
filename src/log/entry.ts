@@ -1,6 +1,6 @@
 import { computeAccuracy, isSuspectEmpty } from "../metrics/accuracy";
 import { NORMALISER_VERSION } from "../metrics/normalise";
-import { APP_VERSION, TRANSFORMERS_VERSION } from "../version";
+import { APP_VERSION, ONNXRUNTIME_VERSION, TRANSFORMERS_VERSION } from "../version";
 import type { Clip, ModelId } from "../types";
 import type { DeviceInfo, LogEntry } from "./schema";
 
@@ -71,6 +71,7 @@ export function buildEntry(input: BuildEntryInput): LogEntry {
     versions: {
       app: APP_VERSION,
       transformers: TRANSFORMERS_VERSION,
+      onnxruntime: ONNXRUNTIME_VERSION,
       model: input.modelVersion,
       normaliser: NORMALISER_VERSION,
     },

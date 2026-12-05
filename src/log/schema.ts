@@ -52,7 +52,7 @@ export interface LogEntry {
   output: { interimCount: number; revisions: number; confidence: number | null; suspectEmpty: boolean };
   accuracy: Accuracy;
   error: null | { kind: "crash" | "oom" | "timeout" | "unsupported" | "other"; message: string };
-  versions: { app: string; transformers: string; model: string; normaliser: string };
+  versions: { app: string; transformers: string; onnxruntime: string; model: string; normaliser: string };
 }
 
 const CONDITIONS: readonly string[] = ["normal", "simulated-mild", "simulated-moderate", "simulated-severe", "noisy"];

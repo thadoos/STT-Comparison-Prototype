@@ -67,8 +67,11 @@ describe("buildEntry", () => {
   });
   it("fills versions", () => {
     const v = buildEntry(makeInput()).versions;
+    expect(Object.keys(v).sort()).toEqual(["app", "model", "normaliser", "onnxruntime", "transformers"]);
     expect(v.model).toBe("rev1");
-    expect(v.app).toBeTruthy();
+    expect(v.app).toMatch(/^\d+\.\d+\.\d+\+([0-9a-f]{7}(-dirty)?|unknown)$/);
+    expect(v.transformers).toBe("4.3.2");
+    expect(v.onnxruntime).toBe("1.31.0-dev.20260914-8d85527a0");
     expect(v.normaliser).toBeTruthy();
   });
 });

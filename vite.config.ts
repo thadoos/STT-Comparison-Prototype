@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vitest/config";
+import { localGit, resolveAppVersion } from "./scripts/app-version";
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf-8")) as {
   version: string;
@@ -13,8 +14,9 @@ const isolationHeaders = {
 
 export default defineConfig({
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version),
+    __APP_VERSION__: JSON.stringify(resolveAppVersion(pkg.version, process.env.COMMIT_REF, localGit)),
     __TRANSFORMERS_VERSION__: JSON.stringify(pkg.dependencies["@huggingface/transformers"]),
+    __ONNXRUNTIME_VERSION__: JSON.stringify(pkg.dependencies["onnxruntime-web"]),
   },
   server: { headers: isolationHeaders },
   preview: { headers: isolationHeaders },
