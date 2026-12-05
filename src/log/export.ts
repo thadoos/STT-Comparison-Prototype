@@ -1,0 +1,131 @@
+import { strToU8, zipSync, type Zippable } from "fflate";
+import type { Clip } from "../types";
+import type { LogEntry } from "./schema";
+
+/** Dotted leaf paths of LogEntry in schema order. `events` and `backendDetail.dtype` are JSON cells. */
+export const CSV_COLUMNS: readonly string[] = [
+  "schemaVersion",
+  "sessionId",
+  "clipId",
+  "source",
+  "tags.condition",
+  "tags.type",
+  "tags.note",
+  "engine",
+  "model",
+  "backend",
+  "backendDetail.dtype",
+  "backendDetail.threads",
+  "backendDetail.crossOriginIsolated",
+  "backendDetail.processing",
+  "mode",
+  "device.userAgent",
+  "device.platform",
+  "device.memoryGb",
+  "device.cores",
+  "device.webgpu",
+  "device.gpuAdapter",
+  "device.storagePersisted",
+  "capture.echoCancellation",
+  "capture.noiseSuppression",
+  "capture.autoGainControl",
+  "capture.sampleRate",
+  "capture.nativeSampleRate",
+  "audio.durationMs",
+  "audio.peak",
+  "audio.clipped",
+  "audio.tooQuiet",
+  "audio.file",
+  "run.batchId",
+  "run.order",
+  "run.clipIndex",
+  "run.warmup",
+  "run.concurrentRecording",
+  "run.timestamp",
+  "referenceText",
+  "events",
+  "finalText",
+  "timings.firstTextMs",
+  "timings.processingMs",
+  "timings.generateMs",
+  "timings.rtf",
+  "timings.modelLoadMs",
+  "timings.modelLoad",
+  "output.interimCount",
+  "output.revisions",
+  "output.confidence",
+  "output.suspectEmpty",
+  "accuracy.wer",
+  "accuracy.subs",
+  "accuracy.dels",
+  "accuracy.ins",
+  "accuracy.cer",
+  "accuracy.exactMatch",
+  "error.kind",
+  "error.message",
+  "versions.app",
+  "versions.transformers",
+  "versions.model",
+  "versions.normaliser",
+];
+
+const JSON_COLUMNS: ReadonlySet<string> = new Set(["events", "backendDetail.dtype"]);
+
+export function toJson(entries: LogEntry[]): string {
+  return JSON.stringify(entries, null, 2);
+}
+
+function getPath(obj: unknown, path: string): unknown {
+  let cur: unknown = obj;
+  for (const key of path.split(".")) {
+    if (typeof cur !== "object" || cur === null) return undefined;
+    cur = (cur as Record<string, unknown>)[key];
+  }
+  return cur;
+}
+
+function escapeCell(s: string): string {
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function cell(entry: LogEntry, column: string): string {
+  const v = getPath(entry, column);
+  if (v === null || v === undefined) return "";
+  if (JSON_COLUMNS.has(column)) return escapeCell(JSON.stringify(v));
+  return escapeCell(String(v));
+}
+
+export function toCsv(entries: LogEntry[]): string {
+  const rows = [CSV_COLUMNS.join(","), ...entries.map((e) => CSV_COLUMNS.map((c) => cell(e, c)).join(","))];
+  return rows.join("\r\n") + "\r\n";
+}
+
+export async function buildZip(entries: LogEntry[], clips: Clip[]): Promise<Blob> {
+  const files: Zippable = {
+    "log.json": strToU8(toJson(entries)),
+    "log.csv": strToU8(toCsv(entries)),
+  };
+  for (const clip of clips) {
+    const name = `audio/clip-${String(clip.index).padStart(3, "0")}.wav`;
+    files[name] = [new Uint8Array(await clip.wav.arrayBuffer()), { level: 0 }];
+  }
+  const zipped = zipSync(files);
+  return new Blob([zipped as BlobPart], { type: "application/zip" });
+}
+
+export function exportFilename(sessionId: string, ext: "json" | "csv" | "zip", date: Date = new Date()): string {
+  const p = (n: number): string => String(n).padStart(2, "0");
+  const stamp = `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}`;
+  return `stt-compare-${sessionId.slice(0, 8)}-${stamp}.${ext}`;
+}
+
+export function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
