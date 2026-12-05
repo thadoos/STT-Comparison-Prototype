@@ -38,6 +38,8 @@ export interface WebSpeechResult {
 }
 
 const STOP_TIMEOUT_MS = 5000;
+const RESTART_DELAY_MS = 250;
+const MAX_EMPTY_RESTARTS = 5;
 
 function defaultFactory(): SpeechRecognitionLike | null {
   const g = globalThis as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike };
@@ -84,6 +86,8 @@ export class WebSpeechEngine implements SttEngine {
   private stopPromise: Promise<WebSpeechResult> | null = null;
   private settle: ((r: WebSpeechResult) => void) | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private emptyRestarts = 0;
   private done = false;
   private result: WebSpeechResult | null = null;
 
@@ -111,7 +115,9 @@ export class WebSpeechEngine implements SttEngine {
       rec.start();
     } catch (err) {
       this.recording = false;
-      throw new EngineError("unsupported", err instanceof Error ? err.message : String(err));
+      const name = err instanceof Error ? err.name : "";
+      const kind = name === "NotAllowedError" || name === "NotSupportedError" ? "unsupported" : "other";
+      throw new EngineError(kind, err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -126,6 +132,12 @@ export class WebSpeechEngine implements SttEngine {
         return;
       }
       this.recording = false;
+      if (this.restartTimer !== null) {
+        // Between sessions: nothing is running, so there is nothing to wait for.
+        this.clearRestart();
+        this.finish();
+        return;
+      }
       this.timer = setTimeout(() => {
         try {
           this.recognition?.abort();
@@ -156,6 +168,7 @@ export class WebSpeechEngine implements SttEngine {
     this.recording = false;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
+    this.clearRestart();
     const rec = this.recognition;
     if (rec) {
       rec.onresult = rec.onerror = rec.onend = null;
@@ -168,6 +181,11 @@ export class WebSpeechEngine implements SttEngine {
     this.recognition = null;
     this.done = true;
     this.listeners.clear();
+  }
+
+  private clearRestart(): void {
+    if (this.restartTimer !== null) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
   }
 
   private now(): number {
@@ -200,6 +218,7 @@ export class WebSpeechEngine implements SttEngine {
   private onResult(e: SpeechRecognitionEvent): void {
     if (this.done) return;
     const t = performance.now();
+    this.emptyRestarts = 0;
     let interim = "";
     let sawFinal = false;
     for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -241,12 +260,23 @@ export class WebSpeechEngine implements SttEngine {
       // Chrome ends sessions on silence; keep the origin and accumulated text, and restart.
       this.committed.push(...this.session.values());
       this.session = new Map();
-      try {
-        this.recognition?.start();
-        return;
-      } catch (err) {
-        this.error ??= { kind: "other", message: err instanceof Error ? err.message : String(err) };
+      if (this.emptyRestarts >= MAX_EMPTY_RESTARTS) {
+        this.error ??= { kind: "other", message: "Recognition kept ending without results" };
         this.emit({ type: "error", text: this.error.message, tMs: this.now(), meta: { kind: "other" } });
+      } else {
+        this.emptyRestarts++;
+        this.restartTimer = setTimeout(() => {
+          this.restartTimer = null;
+          if (!this.recording || this.done) return;
+          try {
+            this.recognition?.start();
+          } catch (err) {
+            this.recording = false;
+            this.error ??= { kind: "other", message: err instanceof Error ? err.message : String(err) };
+            this.emit({ type: "error", text: this.error.message, tMs: this.now(), meta: { kind: "other" } });
+          }
+        }, RESTART_DELAY_MS);
+        return;
       }
     }
     this.recording = false;

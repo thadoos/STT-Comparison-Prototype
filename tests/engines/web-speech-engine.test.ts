@@ -29,6 +29,7 @@ class FakeRec implements SpeechRecognitionLike {
 describe("WebSpeechEngine", () => {
   let rec: FakeRec;
   beforeEach(() => {
+    vi.useFakeTimers();
     rec = new FakeRec();
   });
   afterEach(() => vi.useRealTimers());
@@ -46,6 +47,7 @@ describe("WebSpeechEngine", () => {
     rec.result(0, [{ t: "turn of", final: false }]);
     rec.result(0, [{ t: "turn on", final: true, c: 0.8 }]);
     rec.onend?.();
+    await vi.advanceTimersByTimeAsync(250);
     expect(rec.starts).toBe(2);
     rec.result(0, [{ t: "the light", final: false }]);
     expect(interims.at(-1)).toBe("turn on the light");
@@ -77,13 +79,120 @@ describe("WebSpeechEngine", () => {
   });
 
   it("reports processLocally and resolves after 5 s if end never fires", async () => {
-    vi.useFakeTimers();
     rec.processLocally = true;
     rec.stop = () => {};
+    const abort = vi.spyOn(rec, "abort");
     const eng = new WebSpeechEngine("en-GB", () => rec);
     await eng.start();
     const p = eng.stop();
     await vi.advanceTimersByTimeAsync(5000);
-    expect((await p).processing).toBe("on-device");
+    const r = await p;
+    expect(r.processing).toBe("on-device");
+    expect(abort).toHaveBeenCalled();
+    expect(r.finalText).toBe("");
+  });
+
+  async function started() {
+    const eng = new WebSpeechEngine("en-GB", () => rec);
+    await eng.start();
+    return eng;
+  }
+
+  it("restarts after a delay on no-speech and keeps error null", async () => {
+    const eng = await started();
+    rec.fail("no-speech");
+    rec.onend?.();
+    expect(rec.starts).toBe(1);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(rec.starts).toBe(2);
+    const r = await eng.stop();
+    expect(r.error).toBeNull();
+  });
+
+  it("does not restart after stop(), including during the delay", async () => {
+    const eng = await started();
+    rec.onend?.();
+    const r = await eng.stop();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(rec.starts).toBe(1);
+    expect(r.error).toBeNull();
+    const eng2 = await started();
+    const p = eng2.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    await p;
+    rec.onend?.();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(rec.starts).toBe(2);
+  });
+
+  it("does not restart after a fatal error", async () => {
+    const eng = await started();
+    rec.fail("network");
+    rec.onend?.();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(rec.starts).toBe(1);
+    expect((await eng.stop()).error?.kind).toBe("other");
+  });
+
+  it("caps restarts without results", async () => {
+    const eng = await started();
+    for (let i = 0; i < 5; i++) {
+      rec.onend?.();
+      await vi.advanceTimersByTimeAsync(250);
+    }
+    expect(rec.starts).toBe(6);
+    rec.onend?.();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(rec.starts).toBe(6);
+    const r = await eng.stop();
+    expect(r.error).toEqual({ kind: "other", message: "Recognition kept ending without results" });
+  });
+
+  it("resets the restart count when a result arrives", async () => {
+    const eng = await started();
+    for (let i = 0; i < 8; i++) {
+      rec.result(0, [{ t: "a", final: false }]);
+      rec.onend?.();
+      await vi.advanceTimersByTimeAsync(250);
+    }
+    expect(rec.starts).toBe(9);
+    expect((await eng.stop()).error).toBeNull();
+  });
+
+  it("dispose aborts, nulls handlers and clears timers", async () => {
+    const eng = await started();
+    const abort = vi.spyOn(rec, "abort");
+    rec.onend?.();
+    eng.dispose();
+    expect(abort).toHaveBeenCalled();
+    expect([rec.onresult, rec.onerror, rec.onend]).toEqual([null, null, null]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("measures processingMs for a final after stop() and emits final", async () => {
+    const eng = await started();
+    const finals: string[] = [];
+    eng.on("final", (e) => finals.push(e.text ?? ""));
+    rec.result(0, [{ t: "hello", final: false }]);
+    rec.stop = () => {};
+    const p = eng.stop();
+    await vi.advanceTimersByTimeAsync(120);
+    rec.result(0, [{ t: "hello world", final: true, c: 0.9 }]);
+    rec.onend?.();
+    const r = await p;
+    expect(r.processingMs).toBeGreaterThanOrEqual(100);
+    expect(r.finalText).toBe("hello world");
+    expect(finals).toEqual(["hello world"]);
+  });
+
+  it("maps start() failures", async () => {
+    rec.start = () => {
+      throw Object.assign(new Error("busy"), { name: "InvalidStateError" });
+    };
+    await expect(new WebSpeechEngine("en-GB", () => rec).start()).rejects.toMatchObject({ kind: "other" });
+    rec.start = () => {
+      throw Object.assign(new Error("no"), { name: "NotAllowedError" });
+    };
+    await expect(new WebSpeechEngine("en-GB", () => rec).start()).rejects.toMatchObject({ kind: "unsupported" });
   });
 });
