@@ -40,7 +40,8 @@ export async function cachedState(id: ModelId, dtype: Record<string, string>): P
 }
 
 /**
- * Deletes the given files of `id` (paths as in `requiredFiles`), leaving its other files, so one
+ * Deletes the given files of `id` (paths as in `requiredFiles`, with the `.part-N` entries of files stored
+ * in parts), leaving its other files, so one
  * backend's variant can be removed while files the other variant needs stay.
  */
 export async function deleteFiles(id: ModelId, files: readonly string[]): Promise<void> {
@@ -48,7 +49,7 @@ export async function deleteFiles(id: ModelId, files: readonly string[]): Promis
   if (!cache) return;
   const m = marker(id);
   for (const req of await cache.keys()) {
-    if (req.url.includes(m) && files.some((f) => req.url.endsWith(`/${f}`))) await cache.delete(req);
+    if (req.url.includes(m) && files.some((f) => req.url.endsWith(`/${f}`) || req.url.includes(`/${f}.part-`))) await cache.delete(req);
   }
 }
 

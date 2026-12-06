@@ -8,7 +8,7 @@ import gpuWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url
 import { CACHE_NAME } from "../../models/cache";
 import { getFamily } from "../../models/families";
 import { classifyError, type DisposeRequest, type LoadRequest, type MainToWorker, type TranscribeRequest, type WorkerToMain } from "../local/protocol";
-import { cachedResponse, readBytes } from "./download";
+import { fetchFile } from "./download";
 import { ParakeetModel, type Ort } from "./model";
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -45,13 +45,15 @@ async function load(req: LoadRequest): Promise<void> {
   for (const file of getFamily(req.family).requiredFiles(req.dtype, { largeData: true })) {
     let lastPost = 0;
     const url = `https://huggingface.co/${req.repo}/resolve/${req.revision}/${file}`;
-    const res = await cachedResponse(cache, url, (loaded, total) => {
-      const now = performance.now();
-      if (loaded < total && now - lastPost < PROGRESS_INTERVAL_MS) return;
-      lastPost = now;
-      post({ type: "progress", reqId: req.reqId, file, loaded, total });
-    });
-    bytes.set(file, await readBytes(res));
+    bytes.set(
+      file,
+      await fetchFile(cache, url, (loaded, total) => {
+        const now = performance.now();
+        if (loaded < total && now - lastPost < PROGRESS_INTERVAL_MS) return;
+        lastPost = now;
+        post({ type: "progress", reqId: req.reqId, file, loaded, total });
+      }),
+    );
   }
   const find = (match: (name: string) => boolean): Uint8Array => {
     for (const [name, data] of bytes) if (match(name)) return data;

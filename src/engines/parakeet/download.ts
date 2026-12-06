@@ -5,12 +5,20 @@ export interface DownloadOptions {
   maxRetries?: number;
   /** Pause before the nth retry is `retryDelayMs * n`. */
   retryDelayMs?: number;
+  /** Files larger than this are stored as parts of this size. */
+  partBytes?: number;
 }
 
-/** Bytes kept as loose chunks before they are folded into a Blob, which the browser can keep on disk. */
-const FOLD_BYTES = 32 * 1024 * 1024;
+/**
+ * One cache entry per 64 MB. A single entry of more than about 2 GB cannot be stored or read
+ * back in Chrome, and the fp32 encoder weights are 2.4 GB.
+ */
+const DEFAULT_PART_BYTES = 64 * 1024 * 1024;
 
-class HttpError extends Error {}
+/** Marks a failure that retrying cannot fix (an HTTP error status or a cache write error). */
+class FatalError extends Error {}
+
+const partUrl = (url: string, index: number): string => `${url}.part-${index}`;
 
 /** Parses the total size from `Content-Range: bytes a-b/total`. */
 function rangeTotal(res: Response): number {
@@ -18,68 +26,110 @@ function rangeTotal(res: Response): number {
   return m ? Number(m[1]) : 0;
 }
 
+async function put(cache: CacheLike, url: string, body: BodyInit | null, headers: Record<string, string>): Promise<void> {
+  try {
+    await cache.put(url, new Response(body, { headers }));
+  } catch (err) {
+    throw new FatalError(`Could not store ${url} (${err instanceof Error ? err.message : String(err)})`);
+  }
+}
+
 /**
- * Returns the cached response for `url`, downloading it into the cache first when missing.
- * A dropped or short transfer resumes with a Range request from the bytes already received (or
- * restarts when the server ignores Range). The file is stored only once it is complete and its
- * size matches, so a partial file never looks downloaded.
+ * The cached bytes of `url`, or undefined when it is not fully cached. A large file is a manifest
+ * entry (total size in content-length, part count in `x-parts`) plus one entry per part.
  */
-export async function cachedResponse(
+async function readCached(cache: CacheLike, url: string): Promise<Uint8Array | undefined> {
+  const hit = await cache.match(url);
+  if (!hit) return undefined;
+  const parts = Number(hit.headers.get("x-parts")) || 0;
+  if (parts === 0) return readBytes(hit);
+  const size = Number(hit.headers.get("content-length")) || 0;
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (let i = 0; i < parts; i++) {
+    const part = await cache.match(partUrl(url, i));
+    if (!part) return undefined;
+    const bytes = await readBytes(part);
+    if (offset + bytes.byteLength > size) return undefined;
+    out.set(bytes, offset);
+    offset += bytes.byteLength;
+  }
+  return offset === size ? out : undefined;
+}
+
+/**
+ * Returns the bytes of `url`, downloading them into the cache first when missing. A dropped or
+ * short transfer resumes with a Range request from the bytes already received (or restarts when
+ * the server ignores Range). Large files are stored as parts, and the manifest entry that makes a
+ * file count as downloaded is written last, only once every byte has arrived and matches the size.
+ */
+export async function fetchFile(
   cache: CacheLike,
   url: string,
   onProgress: (loaded: number, total: number) => void,
   fetchFn: typeof fetch = fetch,
-  { maxRetries = 5, retryDelayMs = 1000 }: DownloadOptions = {},
-): Promise<Response> {
-  const hit = await cache.match(url);
-  if (hit) {
-    const size = Number(hit.headers.get("content-length")) || 0;
-    onProgress(size, size);
-    return hit;
+  { maxRetries = 5, retryDelayMs = 1000, partBytes = DEFAULT_PART_BYTES }: DownloadOptions = {},
+): Promise<Uint8Array> {
+  const cached = await readCached(cache, url);
+  if (cached) {
+    onProgress(cached.byteLength, cached.byteLength);
+    return cached;
   }
-  let blob = new Blob();
-  let parts: Uint8Array<ArrayBuffer>[] = [];
-  let pending = 0;
+  let out = null as Uint8Array<ArrayBuffer> | null;
+  let chunks: Uint8Array[] = [];
   let loaded = 0;
   let total = 0;
-  const reset = (): void => {
-    blob = new Blob();
-    parts = [];
-    pending = 0;
-    loaded = 0;
-  };
+  let written = 0;
   for (let attempt = 0; ; attempt++) {
     try {
       const res = await fetchFn(url, loaded > 0 ? { headers: { Range: `bytes=${loaded}-` } } : undefined);
-      if (!res.ok || !res.body) throw new HttpError(`Download failed (${res.status}): ${url}`);
-      if (loaded > 0 && res.status !== 206) reset();
+      if (!res.ok || !res.body) throw new FatalError(`Download failed (${res.status}): ${url}`);
+      if (loaded > 0 && res.status !== 206) {
+        loaded = 0;
+        written = 0;
+        chunks = [];
+      }
       total = rangeTotal(res) || loaded + (Number(res.headers.get("content-length")) || 0);
+      if (total > 0 && out?.byteLength !== total) out = new Uint8Array(total);
       const reader = res.body.getReader();
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        parts.push(value as Uint8Array<ArrayBuffer>);
-        pending += value.byteLength;
+        if (out) {
+          if (loaded + value.byteLength > total) throw new FatalError(`Response is longer than its content-length: ${url}`);
+          out.set(value, loaded);
+        } else {
+          chunks.push(value);
+        }
         loaded += value.byteLength;
-        if (pending >= FOLD_BYTES) {
-          blob = new Blob([blob, ...parts]);
-          parts = [];
-          pending = 0;
+        while (out && total > partBytes && loaded - written >= partBytes) {
+          await put(cache, partUrl(url, written / partBytes), out.slice(written, written + partBytes), {});
+          written += partBytes;
         }
         onProgress(loaded, total);
       }
       if (total > 0 && loaded !== total) throw new Error(`Incomplete download (${loaded} of ${total} bytes): ${url}`);
       break;
     } catch (err) {
-      if (err instanceof HttpError || attempt >= maxRetries) throw err;
+      if (err instanceof FatalError || attempt >= maxRetries) throw err;
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs * (attempt + 1)));
     }
   }
-  const body = new Blob([blob, ...parts]);
-  await cache.put(url, new Response(body, { headers: { "content-length": String(body.size) } }));
-  const stored = await cache.match(url);
-  if (!stored) throw new Error(`Download was not cached: ${url}`);
-  return stored;
+  if (!out) {
+    out = new Uint8Array(loaded);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+  }
+  if (loaded <= partBytes) {
+    await put(cache, url, out, { "content-length": String(loaded) });
+  } else {
+    if (written < loaded) await put(cache, partUrl(url, written / partBytes), out.slice(written), {});
+    await put(cache, url, null, { "content-length": String(loaded), "x-parts": String(Math.ceil(loaded / partBytes)) });
+  }
+  return out;
 }
 
 /**
