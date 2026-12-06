@@ -23,8 +23,7 @@ export function createModelSelect(
   const empty = h("div", { class: "model-hint", hidden: true }, emptyText, openButton);
   const root = h(
     "section",
-    { class: "model-select" },
-    h("h2", { id: "model-select-label", class: "section-label" }, "Models for the next recording"),
+    { class: "model-select", "aria-label": "Models for the next recording" },
     browser,
     empty,
   );

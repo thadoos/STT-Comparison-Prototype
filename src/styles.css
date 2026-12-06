@@ -513,6 +513,20 @@ h2:focus-visible {
   gap: 16px;
 }
 
+.record-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* The mic stands alone in its card here, so no divider above it. */
+.queue-page .recorder .mic-area {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
 .recorder {
   background: var(--surface);
   border: 1px solid var(--hairline);
@@ -522,7 +536,7 @@ h2:focus-visible {
 
 @media (min-width: 960px) {
   .queue-page {
-    grid-template-columns: 460px minmax(0, 1fr);
+    grid-template-columns: 440px minmax(0, 1fr);
     column-gap: 32px;
     align-items: start;
   }
@@ -531,9 +545,14 @@ h2:focus-visible {
     grid-column: 1 / -1;
   }
 
-  .recorder {
+  .model-select {
     position: sticky;
     top: 88px;
+  }
+
+  /* Pinned beside the recorder, so the list is as tall as the viewport allows and then scrolls. */
+  .model-select .mb-panel {
+    max-height: max(220px, calc(100dvh - 120px));
   }
 }
 

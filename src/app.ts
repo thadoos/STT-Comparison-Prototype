@@ -323,31 +323,31 @@ export async function startApp(root: HTMLElement): Promise<void> {
       h("h2", { class: "page-title" }, "Record"),
       h("p", { class: "page-sub" }, "Pick the models, record a clip, then process the queue to compare what each one heard."),
     ),
+    createModelSelect(store, toggleModel, () => panels.models.open()),
     h(
       "div",
-      { class: "recorder" },
-      createModelSelect(store, toggleModel, () => panels.models.open()),
-      createMic(store, () => recording.toggle()),
-    ),
-    h(
-      "section",
-      { class: "clips", "aria-labelledby": "clips-heading" },
+      { class: "record-main" },
+      h("div", { class: "recorder" }, createMic(store, () => recording.toggle())),
       h(
-        "div",
-        { class: "clips-header" },
-        clipsHeading,
+        "section",
+        { class: "clips", "aria-labelledby": "clips-heading" },
         h(
           "div",
-          { class: "clips-header-actions" },
-          processButton,
-          compareButton,
-          h("button", { type: "button", class: "button button-text button-text-danger", onclick: () => void clearEverything() }, "Clear all"),
+          { class: "clips-header" },
+          clipsHeading,
+          h(
+            "div",
+            { class: "clips-header-actions" },
+            processButton,
+            compareButton,
+            h("button", { type: "button", class: "button button-text button-text-danger", onclick: () => void clearEverything() }, "Clear all"),
+          ),
         ),
+        createQueueList(store, {
+          play: (clip) => clipActions.actions.play(clip),
+          remove: (clip) => clipActions.actions.remove(clip),
+        }),
       ),
-      createQueueList(store, {
-        play: (clip) => clipActions.actions.play(clip),
-        remove: (clip) => clipActions.actions.remove(clip),
-      }),
     ),
   );
   root.replaceChildren(
