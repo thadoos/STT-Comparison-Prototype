@@ -13,6 +13,18 @@ export const MODEL_IDS: readonly ModelId[] = [
   "whisper-large-v3-turbo",
   "web-speech",
 ];
+/** Local Whisper models: every catalogue model except Web Speech. */
+export type WhisperModelId = Exclude<ModelId, "web-speech">;
+/** The two backends a Whisper model can run on. Each needs its own model files. */
+export type WhisperBackend = "webgpu" | "wasm";
+export const WHISPER_BACKENDS: readonly WhisperBackend[] = ["webgpu", "wasm"];
+/** A Whisper model on one backend, e.g. `whisper-tiny.en@wasm`. */
+export type WhisperVariantKey = `${WhisperModelId}@${WhisperBackend}`;
+/**
+ * A run target: a Whisper model on one backend, or Web Speech (no backend). Used wherever model
+ * identity matters for selection, scheduling and result grouping.
+ */
+export type VariantKey = WhisperVariantKey | "web-speech";
 export type Condition = "normal" | "simulated-mild" | "simulated-moderate" | "simulated-severe" | "noisy";
 export type ClipType = "command" | "sentence" | "free-speech";
 export interface ClipTags { condition: Condition; type: ClipType; note: string }
@@ -40,29 +52,26 @@ export interface Clip {
   capture: AppliedCapture;
   referenceText: string;
   tags: ClipTags;
-  models: ModelId[];
+  /** Run targets chosen when the clip was recorded. Clips stored before variants hold bare ModelIds until migrated on load. */
+  models: VariantKey[];
 }
-/** Which backend local Whisper models run on: the detected one, or one forced by the tester. */
-export type BackendPreference = "auto" | "webgpu" | "wasm";
-export const BACKEND_PREFERENCES: readonly BackendPreference[] = ["auto", "webgpu", "wasm"];
 export interface Settings {
   capture: CaptureSettings;
-  selectedModels: ModelId[];
+  /** Run targets for the next recording. Only downloaded variants (and Web Speech) stay selected. */
+  selectedModels: VariantKey[];
   unloadAfterBatch: boolean;
   timeoutMinMs: number;
   timeoutMultiplier: number;
   webSpeechLang: string;
-  backend: BackendPreference;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   capture: { echoCancellation: "default", noiseSuppression: "default", autoGainControl: "default" },
-  selectedModels: ["whisper-tiny.en", "whisper-base.en"],
+  selectedModels: [],
   unloadAfterBatch: false,
   timeoutMinMs: 60000,
   timeoutMultiplier: 30,
   webSpeechLang: "en-GB",
-  backend: "auto",
 };
 
 export const DEFAULT_TAGS: ClipTags = { condition: "normal", type: "command", note: "" };

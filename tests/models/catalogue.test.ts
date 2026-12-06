@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CATALOGUE, getEntry, requiredFiles, selectDtype } from "../../src/models/catalogue";
+import { approxSizeMb, CATALOGUE, filesToDelete, getEntry, requiredFiles, selectDtype } from "../../src/models/catalogue";
 
 describe("selectDtype", () => {
   it("uses fp32 encoder and q4 decoder for base on webgpu", () => {
@@ -56,5 +56,28 @@ describe("CATALOGUE", () => {
     const e = getEntry("web-speech");
     expect(e.mode).toBe("live-only");
     expect(e.approxSizeMb).toBeNull();
+  });
+});
+
+describe("approxSizeMb", () => {
+  it("gives a size per backend, the WebGPU one following shader-f16 for large models", () => {
+    expect(approxSizeMb("whisper-tiny.en", "wasm", true)).toBe(41);
+    expect(approxSizeMb("whisper-tiny.en", "webgpu", true)).toBe(120);
+    expect(approxSizeMb("whisper-medium.en", "webgpu", false)).toBe(680);
+    expect(approxSizeMb("whisper-medium.en", "webgpu", true)).toBe(1085);
+    expect(approxSizeMb("whisper-large-v3-turbo", "webgpu", true)).toBe(1608);
+    expect(approxSizeMb("whisper-large-v3-turbo", "wasm", true)).toBe(1085);
+    expect(approxSizeMb("web-speech", "wasm", false)).toBeNull();
+  });
+});
+
+describe("filesToDelete", () => {
+  const wasm = { encoder_model: "q8", decoder_model_merged: "q8" };
+  const gpu = { encoder_model: "fp32", decoder_model_merged: "q4" };
+  it("keeps the files the other variant needs", () => {
+    expect(filesToDelete("whisper-base.en", gpu, wasm)).toEqual(["onnx/encoder_model.onnx", "onnx/decoder_model_merged_q4.onnx"]);
+  });
+  it("deletes every file of the variant when nothing else needs them", () => {
+    expect(filesToDelete("whisper-base.en", gpu, null)).toEqual(requiredFiles("whisper-base.en", gpu));
   });
 });

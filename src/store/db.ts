@@ -1,7 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import { buildEntry, WARMUP_AUDIO } from "../log/entry";
-import type { DeviceInfo, LogEntry } from "../log/schema";
-import type { BackendPreference, Clip, ModelId } from "../types";
+import type { DeviceInfo, LegacyBackendPreference, LogEntry } from "../log/schema";
+import type { Clip, ModelId, WhisperVariantKey } from "../types";
 
 /** What the runner was doing when the marker was last written. */
 export type RunPhase = "load" | "warmup" | "run";
@@ -9,13 +9,16 @@ export type RunPhase = "load" | "warmup" | "run";
 export interface InProgress {
   sessionId: string;
   clipId: string;
+  /** The run target. Absent in markers written before variants; `model` and `backend` name it there too. */
+  variant?: WhisperVariantKey;
   model: ModelId;
   batchId: string;
   order: number;
   clipIndex: number;
+  /** The variant's backend. */
   backend: "webgpu" | "wasm";
-  /** Absent in markers written before the setting existed. */
-  backendPreference?: BackendPreference;
+  /** The former global backend setting; only in markers written while it existed. */
+  backendPreference?: LegacyBackendPreference;
   startedAt: string;
   revision?: string;
   phase: RunPhase;

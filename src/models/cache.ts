@@ -39,12 +39,16 @@ export async function cachedState(id: ModelId, dtype: Record<string, string>): P
   return { cached: true, bytes };
 }
 
-export async function deleteModel(id: ModelId): Promise<void> {
+/**
+ * Deletes the given files of `id` (paths as in `requiredFiles`), leaving its other files, so one
+ * backend's variant can be removed while files the other variant needs stay.
+ */
+export async function deleteFiles(id: ModelId, files: readonly string[]): Promise<void> {
   const cache = await openCache();
   if (!cache) return;
   const m = marker(id);
   for (const req of await cache.keys()) {
-    if (req.url.includes(m)) await cache.delete(req);
+    if (req.url.includes(m) && files.some((f) => req.url.endsWith(`/${f}`))) await cache.delete(req);
   }
 }
 

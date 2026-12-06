@@ -1,5 +1,8 @@
 import type { Accuracy } from "../metrics/accuracy";
-import type { AppliedCapture, BackendPreference, ClipTags, ModelId } from "../types";
+import type { AppliedCapture, ClipTags, ModelId } from "../types";
+
+/** The former global backend setting, kept only to read entries and markers written while it existed. */
+export type LegacyBackendPreference = "auto" | "webgpu" | "wasm";
 
 export interface DeviceInfo {
   userAgent: string;
@@ -25,8 +28,11 @@ export interface LogEntry {
     threads: number | null;
     crossOriginIsolated: boolean;
     processing: "on-device" | "cloud" | "unknown" | null;
-    /** The tester's backend setting for local models; absent for Web Speech and on older entries. */
-    backendPreference?: BackendPreference;
+    /**
+     * The former global backend setting, on entries made while it existed. New entries leave it
+     * out: each run names its backend through its variant, so `backend` says it all.
+     */
+    backendPreference?: LegacyBackendPreference;
   };
   mode: "replay" | "live-only";
   device: DeviceInfo;
@@ -57,11 +63,14 @@ export interface LogEntry {
   versions: { app: string; transformers: string; onnxruntime: string; model: string; normaliser: string };
 }
 
-/** Error message of runs whose model download the tester declined: not a model failure. */
+/** Error message of runs whose model download the tester declined (older entries): not a model failure. */
 export const DOWNLOAD_DECLINED = "Download declined";
+/** Error message of queued runs skipped because their variant's files were not downloaded: not a model failure. */
+export const NOT_DOWNLOADED = "Not downloaded";
 
-export function isDownloadDeclined(e: Pick<LogEntry, "error">): boolean {
-  return e.error?.kind === "other" && e.error.message === DOWNLOAD_DECLINED;
+/** Runs that never started because the model was not on the device. They stay in the log but are not runs of the model. */
+export function isSkippedRun(e: Pick<LogEntry, "error">): boolean {
+  return e.error?.kind === "other" && (e.error.message === DOWNLOAD_DECLINED || e.error.message === NOT_DOWNLOADED);
 }
 
 const CONDITIONS: readonly string[] = ["normal", "simulated-mild", "simulated-moderate", "simulated-severe", "noisy"];

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { loadSettings, saveSettings } from "../../src/store/settings";
+import { legacySelectedModels, loadSettings, saveSettings } from "../../src/store/settings";
 import { DEFAULT_SETTINGS, type Settings } from "../../src/types";
 
 const KEY = "stt-compare.settings";
@@ -31,9 +31,12 @@ describe("loadSettings", () => {
     data.set(KEY, "[1,2]");
     expect(loadSettings()).toEqual(DEFAULT_SETTINGS);
   });
-  it("drops invalid model ids", () => {
-    data.set(KEY, JSON.stringify({ selectedModels: ["whisper-base.en", "bogus", 3] }));
-    expect(loadSettings().selectedModels).toEqual(["whisper-base.en"]);
+  it("keeps only variant keys in the selection", () => {
+    data.set(KEY, JSON.stringify({ selectedModels: ["whisper-base.en@wasm", "whisper-base.en@cpu", "bogus", 3, "web-speech"] }));
+    expect(loadSettings().selectedModels).toEqual(["whisper-base.en@wasm", "web-speech"]);
+  });
+  it("selects nothing by default", () => {
+    expect(DEFAULT_SETTINGS.selectedModels).toEqual([]);
   });
   it("falls back per field on wrong types", () => {
     data.set(KEY, JSON.stringify({ capture: { echoCancellation: "maybe", noiseSuppression: "on" }, timeoutMinMs: "x", unloadAfterBatch: true }));
@@ -43,31 +46,35 @@ describe("loadSettings", () => {
     expect(s.timeoutMinMs).toBe(DEFAULT_SETTINGS.timeoutMinMs);
     expect(s.unloadAfterBatch).toBe(true);
   });
-  it("defaults the backend to auto when absent (settings saved before the field existed)", () => {
-    data.set(KEY, JSON.stringify({ unloadAfterBatch: true }));
-    expect(loadSettings().backend).toBe("auto");
-  });
-  it("accepts each backend preference and falls back to auto for unknown values", () => {
-    for (const backend of ["auto", "webgpu", "wasm"] as const) {
-      data.set(KEY, JSON.stringify({ backend }));
-      expect(loadSettings().backend).toBe(backend);
-    }
-    for (const backend of ["cpu", "WASM", 3, null, {}]) {
-      data.set(KEY, JSON.stringify({ backend }));
-      expect(loadSettings().backend).toBe("auto");
-    }
+  it("ignores the stale global backend setting without error", () => {
+    data.set(KEY, JSON.stringify({ backend: "webgpu", unloadAfterBatch: true }));
+    const s = loadSettings();
+    expect(s.unloadAfterBatch).toBe(true);
+    expect("backend" in s).toBe(false);
+    saveSettings(s);
+    expect(JSON.parse(data.get(KEY) ?? "{}")).not.toHaveProperty("backend");
   });
   it("round-trips valid settings", () => {
     const s: Settings = {
       capture: { echoCancellation: "off", noiseSuppression: "on", autoGainControl: "default" },
-      selectedModels: ["whisper-small.en", "web-speech"],
+      selectedModels: ["whisper-small.en@webgpu", "whisper-small.en@wasm", "web-speech"],
       unloadAfterBatch: true,
       timeoutMinMs: 1000,
       timeoutMultiplier: 5,
       webSpeechLang: "en-US",
-      backend: "webgpu",
     };
     saveSettings(s);
     expect(loadSettings()).toEqual(s);
+  });
+});
+
+describe("legacySelectedModels", () => {
+  it("returns bare Whisper ids from settings stored before variants", () => {
+    data.set(KEY, JSON.stringify({ selectedModels: ["whisper-tiny.en", "web-speech", "whisper-base.en@wasm", "bogus"] }));
+    expect(legacySelectedModels()).toEqual(["whisper-tiny.en"]);
+    expect(loadSettings().selectedModels).toEqual(["web-speech", "whisper-base.en@wasm"]);
+  });
+  it("is empty without stored settings", () => {
+    expect(legacySelectedModels()).toEqual([]);
   });
 });
