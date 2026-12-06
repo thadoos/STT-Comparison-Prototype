@@ -1,20 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { LogEntry } from "../../src/log/schema";
 import { buildMatrix, formatMetric, metricTone } from "../../src/metrics/matrix";
-import { DOWNLOAD_DECLINED } from "../../src/log/schema";
-import type { Clip, ModelId } from "../../src/types";
+import { DOWNLOAD_DECLINED, NOT_DOWNLOADED } from "../../src/log/schema";
+import type { Clip, ModelId, VariantKey } from "../../src/types";
 
-function clip(id: string, index: number, models: ModelId[] = []): Clip {
+const T = "whisper-tiny.en@wasm";
+
+function clip(id: string, index: number, models: VariantKey[] = []): Clip {
   return { id, index, models } as unknown as Clip;
 }
 
 function entry(o: {
-  clip: string; model?: ModelId; wer?: number | null; werPunct?: number | null; old?: boolean; ref?: string; text?: string; first?: number | null; proc?: number | null;
+  clip: string; model?: ModelId; backend?: LogEntry["backend"]; wer?: number | null; werPunct?: number | null; old?: boolean; ref?: string; text?: string; first?: number | null; proc?: number | null;
   rtf?: number | null; warmup?: boolean; error?: NonNullable<LogEntry["error"]>; empty?: boolean;
 }): LogEntry {
   return {
     clipId: o.clip,
     model: o.model ?? "whisper-tiny.en",
+    backend: o.backend ?? (o.model === "web-speech" ? "n/a" : "wasm"),
     run: { warmup: o.warmup ?? false },
     referenceText: o.ref ?? "",
     finalText: o.text ?? "",
@@ -37,29 +40,30 @@ describe("buildMatrix", () => {
         entry({ clip: "a", wer: 0.9, warmup: true }),
       ]),
       "wer",
+      "wasm",
     );
-    expect(m.rows[0]?.cells["whisper-tiny.en"]?.value).toBe(0.2);
-    expect(m.totals["whisper-tiny.en"]?.runs).toBe(1);
+    expect(m.rows[0]?.cells[T]?.value).toBe(0.2);
+    expect(m.totals[T]?.runs).toBe(1);
   });
 
   it("ignores warm-up entries entirely", () => {
-    const m = buildMatrix([clip("a", 1)], wrap([entry({ clip: "a", wer: 0.1, warmup: true })]), "wer");
-    expect(m.models).toEqual([]);
+    const m = buildMatrix([clip("a", 1)], wrap([entry({ clip: "a", wer: 0.1, warmup: true })]), "wer", "wasm");
+    expect(m.variants).toEqual([]);
     expect(m.rows[0]?.cells).toEqual({});
   });
 
   it("gives null WER without a reference", () => {
-    const m = buildMatrix([clip("a", 1)], wrap([entry({ clip: "a", wer: null, proc: 100 })]), "wer");
-    const cell = m.rows[0]?.cells["whisper-tiny.en"];
+    const m = buildMatrix([clip("a", 1)], wrap([entry({ clip: "a", wer: null, proc: 100 })]), "wer", "wasm");
+    const cell = m.rows[0]?.cells[T];
     expect(cell?.value).toBeNull();
     expect(cell?.error).toBe(false);
-    expect(m.totals["whisper-tiny.en"]?.mean).toBeNull();
+    expect(m.totals[T]?.mean).toBeNull();
   });
 
   it("reads the right field per metric", () => {
     const es = wrap([entry({ clip: "a", wer: 0.1, werPunct: 0.15, first: 11, proc: 22, rtf: 0.3 })]);
     const v = (metric: "wer" | "werPunct" | "firstText" | "finalLatency" | "rtf") =>
-      buildMatrix([clip("a", 1)], es, metric).rows[0]?.cells["whisper-tiny.en"]?.value;
+      buildMatrix([clip("a", 1)], es, metric, "wasm").rows[0]?.cells[T]?.value;
     expect(v("wer")).toBe(0.1);
     expect(v("werPunct")).toBe(0.15);
     expect(v("firstText")).toBe(11);
@@ -75,15 +79,16 @@ describe("buildMatrix", () => {
         entry({ clip: "b", old: true, ref: "", text: "hi" }),
       ]),
       "werPunct",
+      "wasm",
     );
-    expect(m.rows[1]?.cells["whisper-tiny.en"]?.value).toBeCloseTo(0.2);
-    expect(m.rows[0]?.cells["whisper-tiny.en"]?.value).toBeNull();
-    expect(m.totals["whisper-tiny.en"]?.mean).toBeCloseTo(0.2);
+    expect(m.rows[1]?.cells[T]?.value).toBeCloseTo(0.2);
+    expect(m.rows[0]?.cells[T]?.value).toBeNull();
+    expect(m.totals[T]?.mean).toBeCloseTo(0.2);
   });
 
   it("keeps a stored werPunct of null (no reference) instead of recomputing", () => {
-    const m = buildMatrix([clip("a", 1)], wrap([entry({ clip: "a", werPunct: null, ref: "x y", text: "x" })]), "werPunct");
-    expect(m.rows[0]?.cells["whisper-tiny.en"]?.value).toBeNull();
+    const m = buildMatrix([clip("a", 1)], wrap([entry({ clip: "a", werPunct: null, ref: "x y", text: "x" })]), "werPunct", "wasm");
+    expect(m.rows[0]?.cells[T]?.value).toBeNull();
   });
 
   it("counts errors but does not average them", () => {
@@ -94,10 +99,11 @@ describe("buildMatrix", () => {
         entry({ clip: "b", wer: 0.9, error: { kind: "crash", message: "x" } }),
       ]),
       "wer",
+      "wasm",
     );
-    const t = m.totals["whisper-tiny.en"];
+    const t = m.totals[T];
     expect(t).toEqual({ runs: 2, errors: 1, mean: 0.2, median: 0.2, worst: 0.2 });
-    const errCell = m.rows[0]?.cells["whisper-tiny.en"];
+    const errCell = m.rows[0]?.cells[T];
     expect(errCell?.error).toBe(true);
     expect(errCell?.value).toBeNull();
   });
@@ -107,9 +113,10 @@ describe("buildMatrix", () => {
       [clip("a", 1)],
       wrap([entry({ clip: "a", error: { kind: "other", message: DOWNLOAD_DECLINED } })]),
       "wer",
+      "wasm",
     );
-    expect(m.models).toEqual([]);
-    expect(m.rows[0]?.cells["whisper-tiny.en"]?.error).toBe(false);
+    expect(m.variants).toEqual([]);
+    expect(m.rows[0]?.cells[T]?.error).toBe(false);
   });
 
   it("computes mean, median and worst", () => {
@@ -117,8 +124,9 @@ describe("buildMatrix", () => {
       [clip("a", 1), clip("b", 2), clip("c", 3)],
       wrap([entry({ clip: "a", proc: 100 }), entry({ clip: "b", proc: 200 }), entry({ clip: "c", proc: 600 })]),
       "finalLatency",
+      "wasm",
     );
-    expect(m.totals["whisper-tiny.en"]).toEqual({ runs: 3, errors: 0, mean: 300, median: 200, worst: 600 });
+    expect(m.totals[T]).toEqual({ runs: 3, errors: 0, mean: 300, median: 200, worst: 600 });
   });
 
   it("orders rows newest first and models in catalogue order", () => {
@@ -126,14 +134,48 @@ describe("buildMatrix", () => {
       [clip("a", 1, ["web-speech"]), clip("b", 2)],
       wrap([entry({ clip: "a", model: "whisper-base.en" }), entry({ clip: "b", model: "whisper-tiny.en" })]),
       "wer",
+      "wasm",
     );
     expect(m.rows.map((r) => r.clip.id)).toEqual(["b", "a"]);
-    expect(m.models).toEqual(["whisper-tiny.en", "whisper-base.en", "web-speech"]);
+    expect(m.variants).toEqual(["whisper-tiny.en@wasm", "whisper-base.en@wasm", "web-speech"]);
+  });
+
+  it("makes the same model on WebGPU and on WASM two columns with their own totals", () => {
+    const m = buildMatrix(
+      [clip("a", 1, ["whisper-tiny.en@webgpu", "whisper-tiny.en@wasm"]), clip("b", 2)],
+      wrap([
+        entry({ clip: "a", backend: "wasm", proc: 300 }),
+        entry({ clip: "a", backend: "webgpu", proc: 100 }),
+        entry({ clip: "b", backend: "webgpu", proc: 200 }),
+      ]),
+      "finalLatency",
+      "wasm",
+    );
+    expect(m.variants).toEqual(["whisper-tiny.en@webgpu", "whisper-tiny.en@wasm"]);
+    expect(m.totals["whisper-tiny.en@webgpu"]).toEqual({ runs: 2, errors: 0, mean: 150, median: 150, worst: 200 });
+    expect(m.totals["whisper-tiny.en@wasm"]?.runs).toBe(1);
+    expect(m.rows[1]?.cells["whisper-tiny.en@wasm"]?.value).toBe(300);
+  });
+
+  it("assigns older entries without a backend to the legacy backend", () => {
+    const m = buildMatrix(
+      [clip("a", 1)],
+      wrap([entry({ clip: "a", backend: "n/a", error: { kind: "oom", message: "x" } })]),
+      "wer",
+      "webgpu",
+    );
+    expect(m.variants).toEqual(["whisper-tiny.en@webgpu"]);
+  });
+
+  it("excludes runs skipped as not downloaded", () => {
+    const m = buildMatrix([clip("a", 1)], wrap([entry({ clip: "a", error: { kind: "other", message: NOT_DOWNLOADED } })]), "wer", "wasm");
+    expect(m.variants).toEqual([]);
+    expect(m.totals).toEqual({});
   });
 
   it("flags empty output", () => {
-    const m = buildMatrix([clip("a", 1)], wrap([entry({ clip: "a", empty: true })]), "wer");
-    expect(m.rows[0]?.cells["whisper-tiny.en"]?.empty).toBe(true);
+    const m = buildMatrix([clip("a", 1)], wrap([entry({ clip: "a", empty: true })]), "wer", "wasm");
+    expect(m.rows[0]?.cells[T]?.empty).toBe(true);
   });
 });
 

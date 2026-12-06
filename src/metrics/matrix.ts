@@ -1,5 +1,6 @@
-import { isDownloadDeclined, type LogEntry } from "../log/schema";
-import { MODEL_IDS, type Clip, type ModelId } from "../types";
+import { isSkippedRun, type LogEntry } from "../log/schema";
+import { entryVariantKey, sortVariants } from "../models/variant";
+import type { Clip, VariantKey, WhisperBackend } from "../types";
 import { median, werPunctOf } from "./accuracy";
 
 /**
@@ -22,7 +23,7 @@ export interface MatrixCell {
 }
 
 /**
- * Per model and metric. `runs` counts the latest non-warmup, non-declined entry of each clip
+ * Per variant (model and backend) and metric. `runs` counts the latest non-warmup, non-skipped entry of each clip
  * (errors included); `errors` counts those that failed. mean/median/worst use only the
  * non-error entries that have a value, and worst is the highest value (all metrics: higher is worse).
  */
@@ -36,13 +37,14 @@ export interface MatrixTotals {
 
 export interface MatrixRow {
   clip: Clip;
-  cells: Partial<Record<ModelId, MatrixCell>>;
+  cells: Partial<Record<VariantKey, MatrixCell>>;
 }
 
+/** Columns are variants: the same model on WebGPU and on WASM are two columns. */
 export interface Matrix {
-  models: ModelId[];
+  variants: VariantKey[];
   rows: MatrixRow[];
-  totals: Partial<Record<ModelId, MatrixTotals>>;
+  totals: Partial<Record<VariantKey, MatrixTotals>>;
 }
 
 function pick(e: LogEntry, metric: MatrixMetric): number | null {
@@ -64,33 +66,35 @@ export function buildMatrix(
   clips: Clip[],
   entries: { key: number; entry: LogEntry }[],
   metric: MatrixMetric,
+  /** Backend for older Whisper entries that name none (see `entryVariantKey`). */
+  legacy: WhisperBackend,
 ): Matrix {
-  // Latest non-warmup entry per clip and model (later entries win), as in rowsForClip.
-  const latest = new Map<string, Map<ModelId, LogEntry>>();
+  // Latest non-warmup entry per clip and variant (later entries win), as in rowsForClip.
+  const latest = new Map<string, Map<VariantKey, LogEntry>>();
   for (const { entry } of entries) {
     if (entry.run.warmup) continue;
-    let byModel = latest.get(entry.clipId);
-    if (!byModel) {
-      byModel = new Map();
-      latest.set(entry.clipId, byModel);
+    let byVariant = latest.get(entry.clipId);
+    if (!byVariant) {
+      byVariant = new Map();
+      latest.set(entry.clipId, byVariant);
     }
-    byModel.set(entry.model, entry);
+    byVariant.set(entryVariantKey(entry, legacy), entry);
   }
 
-  const present = new Set<ModelId>();
+  const present = new Set<VariantKey>();
   for (const c of clips) {
     for (const m of c.models) present.add(m);
-    for (const [m, e] of latest.get(c.id) ?? []) if (!isDownloadDeclined(e)) present.add(m);
+    for (const [m, e] of latest.get(c.id) ?? []) if (!isSkippedRun(e)) present.add(m);
   }
-  const models = MODEL_IDS.filter((m) => present.has(m));
+  const variants = sortVariants(present);
 
   const rows: MatrixRow[] = [...clips]
     .sort((a, b) => b.index - a.index)
     .map((clip) => {
-      const cells: Partial<Record<ModelId, MatrixCell>> = {};
-      for (const [model, entry] of latest.get(clip.id) ?? []) {
-        const error = entry.error !== null && !isDownloadDeclined(entry);
-        cells[model] = {
+      const cells: Partial<Record<VariantKey, MatrixCell>> = {};
+      for (const [variant, entry] of latest.get(clip.id) ?? []) {
+        const error = entry.error !== null && !isSkippedRun(entry);
+        cells[variant] = {
           entry,
           value: entry.error === null ? pick(entry, metric) : null,
           error,
@@ -100,19 +104,19 @@ export function buildMatrix(
       return { clip, cells };
     });
 
-  const totals: Partial<Record<ModelId, MatrixTotals>> = {};
-  for (const model of models) {
+  const totals: Partial<Record<VariantKey, MatrixTotals>> = {};
+  for (const variant of variants) {
     let runs = 0;
     let errors = 0;
     const values: number[] = [];
     for (const row of rows) {
-      const cell = row.cells[model];
-      if (!cell || isDownloadDeclined(cell.entry)) continue;
+      const cell = row.cells[variant];
+      if (!cell || isSkippedRun(cell.entry)) continue;
       runs++;
       if (cell.error) errors++;
       else if (cell.value !== null) values.push(cell.value);
     }
-    totals[model] = {
+    totals[variant] = {
       runs,
       errors,
       mean: values.length ? values.reduce((a, b) => a + b, 0) / values.length : null,
@@ -120,7 +124,7 @@ export function buildMatrix(
       worst: values.length ? Math.max(...values) : null,
     };
   }
-  return { models, rows, totals };
+  return { variants, rows, totals };
 }
 
 export function formatMetric(metric: MatrixMetric, value: number | null): string {
