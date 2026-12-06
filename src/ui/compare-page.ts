@@ -6,8 +6,9 @@ import { CONDITION_LABELS, TYPE_LABELS } from "./clip-list";
 import { backendLabels, bestModels, cellView, totalsText } from "./compare-logic";
 import { clipHash } from "./route";
 
-const METRICS: { id: MatrixMetric; label: string }[] = [
+const METRICS: { id: MatrixMetric; label: string; /** Visible text when it differs from `label`. */ short?: string }[] = [
   { id: "wer", label: "Word error rate" },
+  { id: "werPunct", label: "Word error rate with punctuation", short: "With punctuation" },
   { id: "firstText", label: "First text" },
   { id: "finalLatency", label: "Final latency" },
   { id: "rtf", label: "Speed (RTF)" },
@@ -30,13 +31,19 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
   const segments = METRICS.map((m) => {
     const input = h("input", { type: "radio", name: groupName, value: m.id, class: "visually-hidden" });
     input.checked = m.id === chosenMetric;
+    if (m.short) input.setAttribute("aria-label", m.label);
     input.addEventListener("change", () => {
       if (!input.checked) return;
       chosenMetric = m.id;
       render(store.get(), true);
     });
     radios.set(m.id, input);
-    return h("label", { class: "segment" }, input, h("span", null, m.label));
+    return h(
+      "label",
+      { class: "segment" },
+      input,
+      h("span", null, m.short ?? m.label),
+    );
   });
   const legendItem = (tone: string, name: string, range: string): HTMLElement =>
     h(
@@ -53,7 +60,7 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
     legendItem("ok", "OK", "10 to 25%"),
     legendItem("bad", "Poor", "over 25%"),
   );
-  const legendNote = h("p", { class: "legend-note" }, "Lower is better. Colour tones apply to word error rate.");
+  const legendNote = h("p", { class: "legend-note" }, "Lower is better. Colour tones apply to the word error rate metrics.");
   const toolbar = h(
     "div",
     { class: "compare-toolbar" },
@@ -100,8 +107,9 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
     emptyNoClips.hidden = s.clips.length > 0;
     emptyNotProcessed.hidden = s.clips.length === 0 || hasData;
     toolbar.hidden = s.clips.length === 0;
-    legend.hidden = metric !== "wer";
-    legendNote.hidden = metric === "wer";
+    const isWer = metric === "wer" || metric === "werPunct";
+    legend.hidden = !isWer;
+    legendNote.hidden = isWer;
     wrap.hidden = !hasData;
     if (!hasData) return;
 
@@ -144,7 +152,9 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
               ? h(
                   "span",
                   { class: "model-head-stats" },
-                  `median ${formatMetric(metric, totals.median)}, worst ${formatMetric(metric, totals.worst)}`,
+                  h("span", { class: "model-head-stat" }, `median ${formatMetric(metric, totals.median)},`),
+                  " ",
+                  h("span", { class: "model-head-stat" }, `worst ${formatMetric(metric, totals.worst)}`),
                 )
               : null,
             text ? h("span", { class: "model-head-runs" }, text.runs) : null,

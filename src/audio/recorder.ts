@@ -14,7 +14,7 @@ export interface RecordingResult {
 
 const LEVEL_INTERVAL_MS = 50;
 
-function buildAudioConstraints(capture: CaptureSettings): MediaTrackConstraints {
+export function buildAudioConstraints(capture: CaptureSettings): MediaTrackConstraints {
   const constraints: MediaTrackConstraints = {};
   const set = (choice: ConstraintChoice): boolean | undefined => (choice === "default" ? undefined : choice === "on");
   const echo = set(capture.echoCancellation);

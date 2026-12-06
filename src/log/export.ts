@@ -1,6 +1,6 @@
 import { strToU8, zipSync, type Zippable } from "fflate";
 import type { Clip } from "../types";
-import { clipFileName } from "./entry";
+import { clipFileName, withWerPunct } from "./entry";
 import type { LogEntry } from "./schema";
 
 /** Dotted leaf paths of LogEntry in schema order. `events` and `backendDetail.dtype` are JSON cells. */
@@ -15,6 +15,7 @@ export const CSV_COLUMNS: readonly string[] = [
   "engine",
   "model",
   "backend",
+  "backendDetail.backendPreference",
   "backendDetail.dtype",
   "backendDetail.threads",
   "backendDetail.crossOriginIsolated",
@@ -57,6 +58,7 @@ export const CSV_COLUMNS: readonly string[] = [
   "output.confidence",
   "output.suspectEmpty",
   "accuracy.wer",
+  "accuracy.werPunct",
   "accuracy.subs",
   "accuracy.dels",
   "accuracy.ins",
@@ -74,7 +76,7 @@ export const CSV_COLUMNS: readonly string[] = [
 const JSON_COLUMNS: ReadonlySet<string> = new Set(["events", "backendDetail.dtype"]);
 
 export function toJson(entries: LogEntry[]): string {
-  return JSON.stringify(entries, null, 2);
+  return JSON.stringify(entries.map(withWerPunct), null, 2);
 }
 
 function getPath(obj: unknown, path: string): unknown {
@@ -98,7 +100,7 @@ function cell(entry: LogEntry, column: string): string {
 }
 
 export function toCsv(entries: LogEntry[]): string {
-  const rows = [CSV_COLUMNS.join(","), ...entries.map((e) => CSV_COLUMNS.map((c) => cell(e, c)).join(","))];
+  const rows = [CSV_COLUMNS.join(","), ...entries.map(withWerPunct).map((e) => CSV_COLUMNS.map((c) => cell(e, c)).join(","))];
   return rows.join("\r\n") + "\r\n";
 }
 

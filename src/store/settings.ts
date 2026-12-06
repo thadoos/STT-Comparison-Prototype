@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, MODEL_IDS, type ConstraintChoice, type ModelId, type Settings } from "../types";
+import { BACKEND_PREFERENCES, DEFAULT_SETTINGS, MODEL_IDS, type BackendPreference, type ConstraintChoice, type ModelId, type Settings } from "../types";
 
 const KEY = "stt-compare.settings";
 
@@ -8,6 +8,10 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 function choice(v: unknown, fallback: ConstraintChoice): ConstraintChoice {
   return v === "default" || v === "on" || v === "off" ? v : fallback;
+}
+
+function backendPreference(v: unknown, fallback: BackendPreference): BackendPreference {
+  return BACKEND_PREFERENCES.includes(v as BackendPreference) ? (v as BackendPreference) : fallback;
 }
 
 function num(v: unknown, fallback: number): number {
@@ -38,6 +42,7 @@ export function loadSettings(): Settings {
     timeoutMinMs: num(parsed.timeoutMinMs, d.timeoutMinMs),
     timeoutMultiplier: num(parsed.timeoutMultiplier, d.timeoutMultiplier),
     webSpeechLang: typeof parsed.webSpeechLang === "string" ? parsed.webSpeechLang : d.webSpeechLang,
+    backend: backendPreference(parsed.backend, d.backend),
   };
 }
 

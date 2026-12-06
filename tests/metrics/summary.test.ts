@@ -5,14 +5,16 @@ import { DOWNLOAD_DECLINED } from "../../src/queue/runner";
 import type { Condition, ModelId } from "../../src/types";
 
 function entry(o: {
-  model?: ModelId; wer?: number | null; proc?: number | null; rtf?: number | null; first?: number | null;
+  model?: ModelId; wer?: number | null; werPunct?: number | null; old?: boolean; proc?: number | null; rtf?: number | null; first?: number | null;
   error?: boolean | NonNullable<LogEntry["error"]>; warmup?: boolean; conc?: boolean; condition?: Condition;
 }): LogEntry {
   return {
     model: o.model ?? "whisper-tiny.en",
     tags: { condition: o.condition ?? "normal", type: "command", note: "" },
     run: { warmup: o.warmup ?? false, concurrentRecording: o.conc ?? false },
-    accuracy: { wer: o.wer ?? null },
+    referenceText: "What time is it?",
+    finalText: "what time is it",
+    accuracy: o.old ? { wer: o.wer ?? null } : { wer: o.wer ?? null, werPunct: o.werPunct ?? null },
     timings: { processingMs: o.proc ?? null, rtf: o.rtf ?? null, firstTextMs: o.first ?? null },
     error: o.error === true ? { kind: "other", message: "x" } : o.error || null,
   } as unknown as LogEntry;
@@ -29,7 +31,7 @@ describe("summarise", () => {
     ]);
     expect(s).toHaveLength(1);
     expect(s[0]).toEqual({
-      model: "whisper-tiny.en", runs: 3, medianWer: 0.25, medianProcessingMs: 200,
+      model: "whisper-tiny.en", runs: 3, medianWer: 0.25, medianWerPunct: null, meanWer: 0.25, meanWerPunct: null, medianProcessingMs: 200,
       medianRtf: 2, medianFirstTextMs: 20, failureRate: 1 / 3,
     });
   });
@@ -50,6 +52,21 @@ describe("summarise", () => {
     expect(s).toHaveLength(1);
     expect(s[0]?.runs).toBe(1);
     expect(s[0]?.failureRate).toBe(0);
+  });
+  it("summarises werPunct beside WER", () => {
+    const s = summarise([
+      entry({ wer: 0, werPunct: 0.2 }),
+      entry({ wer: 0.5, werPunct: 0.6 }),
+      entry({ wer: 0.1, werPunct: null }),
+    ]);
+    expect(s[0]?.medianWer).toBe(0.1);
+    expect(s[0]?.medianWerPunct).toBeCloseTo(0.4);
+    expect(s[0]?.meanWerPunct).toBeCloseTo(0.4);
+    expect(s[0]?.meanWer).toBeCloseTo(0.2);
+  });
+  it("computes werPunct on the fly for old entries lacking it", () => {
+    const s = summarise([entry({ wer: 0, old: true })]);
+    expect(s[0]?.medianWerPunct).toBeCloseTo(0.2);
   });
   it("filters by condition", () => {
     const s = summarise([entry({ condition: "noisy", wer: 1 }), entry({ wer: 0 })], "normal");

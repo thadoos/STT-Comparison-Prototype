@@ -60,7 +60,7 @@ export function createSummaryPanel(store: Store<AppState>): Panel {
     h(
       "p",
       { class: "muted" },
-      "Medians over completed runs. Warm-up runs, runs made while recording and declined downloads are excluded. Failure rate counts runs with an error.",
+      "Medians over completed runs. WER ignores case and punctuation; WER with punctuation also counts . , ? ! ; : as words. Warm-up runs, runs made while recording and declined downloads are excluded. Failure rate counts runs with an error.",
     ),
     h("div", { class: "field" }, h("label", { for: filterId }, "Condition"), filter),
     content,
@@ -83,11 +83,12 @@ export function createSummaryPanel(store: Store<AppState>): Panel {
       parts.push(
         table(
           "Local models",
-          ["Model", "Runs", "Median WER", "Median processing", "Median real-time factor", "Failure rate"],
+          ["Model", "Runs", "Median WER", "Median WER with punctuation", "Median processing", "Median real-time factor", "Failure rate"],
           local.map((m) => [
             getEntry(m.model).label,
             String(m.runs),
             dash(formatPercent(m.medianWer, 1)),
+            dash(formatPercent(m.medianWerPunct, 1)),
             dash(formatMs(m.medianProcessingMs)),
             m.medianRtf === null ? "None" : m.medianRtf.toFixed(2),
             formatPercent(m.failureRate),
@@ -99,12 +100,13 @@ export function createSummaryPanel(store: Store<AppState>): Panel {
       parts.push(
         table(
           "Web Speech API (live)",
-          ["Engine", "Runs", "Median WER", "Median first text", "Median finalisation after stop", "Failure rate"],
+          ["Engine", "Runs", "Median WER", "Median WER with punctuation", "Median first text", "Median finalisation after stop", "Failure rate"],
           [
             [
               getEntry(live.model).label,
               String(live.runs),
               dash(formatPercent(live.medianWer, 1)),
+              dash(formatPercent(live.medianWerPunct, 1)),
               dash(formatMs(live.medianFirstTextMs)),
               dash(formatMs(live.medianProcessingMs)),
               formatPercent(live.failureRate),

@@ -64,6 +64,24 @@ describe("WebSpeechEngine", () => {
     expect(await eng.stop()).toBe(r);
   });
 
+  it("reports final segments and interim text separately", async () => {
+    const eng = new WebSpeechEngine("en-GB", () => rec);
+    const seen: [string[], string][] = [];
+    eng.onTranscript((finals, interim) => seen.push([finals, interim]));
+    await eng.start();
+    rec.result(0, [{ t: "turn on", final: false }]);
+    rec.result(0, [{ t: "turn on", final: true }, { t: "the", final: false }]);
+    rec.onend?.();
+    await vi.advanceTimersByTimeAsync(250);
+    rec.result(0, [{ t: "the light", final: true }]);
+    expect(seen).toEqual([
+      [[], "turn on"],
+      [["turn on"], "the"],
+      [["turn on", "the light"], ""],
+    ]);
+    await eng.stop();
+  });
+
   it("maps errors and does not reject stop", async () => {
     const eng = new WebSpeechEngine("en-GB", () => rec);
     const errors: string[] = [];

@@ -182,6 +182,7 @@ describe("QueueRunner", () => {
       expect(e.engine).toBe("whisper-local");
       expect(e.backend).toBe("wasm");
       expect(e.backendDetail.threads).toBe(4);
+      expect(e.backendDetail.backendPreference).toBe("auto");
       expect(e.timings.processingMs).toBe(10);
       expect(e.timings.generateMs).toBe(5);
       expect(e.timings.firstTextMs).toBe(1);
@@ -655,6 +656,18 @@ describe("QueueRunner", () => {
     expect([...final.values()].every((st) => st === "error")).toBe(true);
     expect(final.size).toBe(4);
     expect(h.runner.isRunning).toBe(false);
+  });
+
+  it("entries and the in-progress marker carry the backend preference", async () => {
+    const h = makeRunner({ settings: { backend: "wasm" } });
+    h.runner.enqueue(c1, [TINY]);
+    const seen: (string | undefined)[] = [];
+    h.engine.onLoad = async () => void seen.push((await getInProgress())?.backendPreference);
+    await runToIdle(h.runner);
+    expect(seen).toEqual(["wasm"]);
+    const es = await entries();
+    expect(es.length).toBeGreaterThan(0);
+    for (const e of es) expect(e.backendDetail.backendPreference).toBe("wasm");
   });
 
   it("a pre-load marker on a webgpu device records webgpu", async () => {

@@ -58,6 +58,8 @@ const BENIGN_CODES = new Set(["no-speech", "aborted"]);
 
 type EventType = SttEvent["type"];
 type Listener = (e: SttEvent) => void;
+/** Final segments so far (in order) and the current interim text. */
+export type TranscriptListener = (finals: string[], interim: string) => void;
 
 interface FinalSegment {
   text: string;
@@ -90,6 +92,7 @@ export class WebSpeechEngine implements SttEngine {
   private emptyRestarts = 0;
   private done = false;
   private result: WebSpeechResult | null = null;
+  private transcriptListener: TranscriptListener | null = null;
 
   constructor(
     private readonly lang: string,
@@ -164,7 +167,16 @@ export class WebSpeechEngine implements SttEngine {
     set.add(cb);
   }
 
+  /**
+   * Receives the transcript split into final segments and interim text on every result. It is
+   * separate from the `interim`/`final` events, which stay as logged for recordings.
+   */
+  onTranscript(cb: TranscriptListener | null): void {
+    this.transcriptListener = cb;
+  }
+
   dispose(): void {
+    this.transcriptListener = null;
     this.recording = false;
     this.clearRestart();
     // A pending stop() resolves with what was gathered so far.
@@ -242,6 +254,12 @@ export class WebSpeechEngine implements SttEngine {
       this.tracker.push(text);
       this.emit({ type: "interim", text, tMs: t - this.origin });
     }
+    this.transcriptListener?.(
+      this.allFinals()
+        .map((f) => f.text.trim())
+        .filter((f) => f.length > 0),
+      interim,
+    );
   }
 
   private onError(e: SpeechRecognitionErrorEvent): void {

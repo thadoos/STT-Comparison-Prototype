@@ -22,12 +22,12 @@ const { createModelManager } = await import("../../src/ui/model-manager");
 function setup() {
   const modelStates = {} as Record<ModelId, ModelState>;
   for (const id of MODEL_IDS) modelStates[id] = { cached: false, bytes: 0, downloading: null };
-  const store = createStore({ backend: null, device: null, modelStates, storage: null } as unknown as AppState);
+  const store = createStore({ backend: null, device: null, modelStates, storage: null, liveActive: false } as unknown as AppState);
   const starts: number[] = [];
   const runner = { isRunning: false, start: () => starts.push(1) } as unknown as QueueRunner;
   const engine = { loadedModel: null, unload: async () => {} } as unknown as WhisperEngine;
   const manager = createModelManager({ store, engine, runner: () => runner, announce: () => {} });
-  return { manager, starts };
+  return { manager, starts, store };
 }
 
 async function flush(): Promise<void> {
@@ -61,5 +61,39 @@ describe("model manager lock", () => {
     const { manager, starts } = setup();
     manager.startRunner();
     expect(starts).toHaveLength(1);
+  });
+
+  it("blocks model actions and defers the runner while Live is active", () => {
+    const { manager, starts, store } = setup();
+    store.set({ liveActive: true });
+    expect(manager.blockedReason()).toMatch(/Live/);
+    manager.startRunner();
+    expect(starts).toHaveLength(0);
+    store.set({ liveActive: false });
+    expect(manager.blockedReason()).toBeNull();
+    expect(starts).toHaveLength(1);
+  });
+});
+
+describe("backendBlockedReason", () => {
+  it("is null when idle and blocks while recording or Live is active", () => {
+    const { manager, store } = setup();
+    expect(manager.backendBlockedReason()).toBeNull();
+    store.set({ recording: true });
+    expect(manager.backendBlockedReason()).toMatch(/recording/);
+    store.set({ recording: false, liveActive: true });
+    expect(manager.backendBlockedReason()).toMatch(/Live/);
+    store.set({ liveActive: false });
+    expect(manager.backendBlockedReason()).toBeNull();
+  });
+
+  it("blocks while a model deletion holds the lock", async () => {
+    const { manager } = setup();
+    const done = manager.remove("whisper-tiny.en");
+    await flush();
+    expect(manager.backendBlockedReason()).toMatch(/being deleted/);
+    releaseDelete();
+    await done;
+    expect(manager.backendBlockedReason()).toBeNull();
   });
 });

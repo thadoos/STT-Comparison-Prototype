@@ -19,12 +19,15 @@ function describeAdapter(adapter: GpuAdapterLike): string | null {
   return parts.length > 0 ? parts.join(" ") : null;
 }
 
-export async function detectBackend(): Promise<{
+/** What the browser and device offer: `backend` is the best available, not necessarily the one in use. */
+export interface DetectedBackend {
   backend: "webgpu" | "wasm";
   reason: string;
   hasShaderF16: boolean;
   adapterInfo: string | null;
-}> {
+}
+
+export async function detectBackend(): Promise<DetectedBackend> {
   const gpu = typeof navigator === "undefined" ? undefined : getGpu();
   if (!gpu) return { backend: "wasm", reason: "WebGPU not available", hasShaderF16: false, adapterInfo: null };
   try {

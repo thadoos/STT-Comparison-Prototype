@@ -783,6 +783,271 @@ h2:focus-visible {
   text-align: left;
 }
 
+/* ---------- Live page ---------- */
+.live-page {
+  display: grid;
+  gap: 16px;
+}
+
+.live-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.live-option {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.live-option:hover:not(.is-unavailable) {
+  border-color: var(--control-border);
+}
+
+.live-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.live-option input:focus-visible {
+  outline: none;
+}
+
+.live-option:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.live-option:has(input:checked) {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.live-option-name {
+  font-size: var(--fs-14);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-option-note {
+  justify-self: end;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  text-align: right;
+}
+
+.live-option.is-unavailable {
+  cursor: not-allowed;
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+}
+
+.live-option:has(input:disabled):not(.is-unavailable) {
+  cursor: default;
+}
+
+.live-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 10px;
+}
+
+.live-hint p {
+  margin: 0;
+  font-size: var(--fs-13);
+}
+
+.live-indicators {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  min-height: 22px;
+}
+
+.live-backend {
+  background: var(--soft);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-speech {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: var(--recording-tint);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.live-speech::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--recording);
+}
+
+.live-status {
+  min-height: 1.5em;
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+
+.live-status.is-error {
+  padding: 10px 14px;
+  border-radius: var(--radius-control);
+  background: var(--bad-bg);
+  color: var(--bad-text);
+  text-align: left;
+}
+
+.live-reason {
+  margin: 0;
+  font-size: var(--fs-13);
+}
+
+.live-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+}
+
+.live-transcript-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.live-transcript-title {
+  font-family: var(--font-serif);
+  font-size: 1.75rem;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.live-transcript-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.live-copy-note {
+  font-size: var(--fs-13);
+}
+
+.live-copy-note:empty {
+  display: none;
+}
+
+.live-lines {
+  min-height: 12rem;
+  max-height: min(60vh, 32rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 2px;
+  border-radius: var(--radius-control);
+}
+
+.live-lines:empty {
+  display: none;
+}
+
+.live-line {
+  max-width: 68ch;
+  margin: 0 0 10px;
+  font-size: var(--fs-20);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.live-line.is-partial {
+  color: var(--muted);
+}
+
+.live-empty {
+  min-height: 12rem;
+  margin: 0;
+}
+
+.live-stats {
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+@media (min-width: 960px) {
+  .live-page {
+    grid-template-columns: 340px minmax(0, 1fr);
+    column-gap: 32px;
+    align-items: start;
+  }
+
+  .live-controls {
+    position: sticky;
+    top: 88px;
+  }
+}
+
+@media (max-width: 639.98px) {
+  .live-transcript {
+    padding: 14px;
+  }
+
+  .live-line {
+    font-size: var(--fs-16);
+  }
+
+  .live-mic .live-indicators {
+    justify-content: flex-start;
+  }
+
+  .live-mic .live-indicators,
+  .live-mic .live-status,
+  .live-mic .live-reason {
+    grid-column: 2;
+  }
+
+  .live-mic .mic {
+    grid-row: span 3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-option {
+    transition: none;
+  }
+}
+
 /* ---------- Status chips (queue chips and result status) ---------- */
 .status-ok {
   background: var(--good-bg);
@@ -1016,6 +1281,10 @@ h2:focus-visible {
 }
 
 .compare-wrap {
+  --clip-col-w: 7.5rem;
+  /* Model columns come to rest right after the sticky Clip column, not partly underneath it. */
+  scroll-padding-left: var(--clip-col-w);
+  scroll-snap-type: x proximity;
   background: var(--surface);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-card);
@@ -1050,8 +1319,9 @@ h2:focus-visible {
 }
 
 .compare-table .col-model {
-  min-width: 9.5rem;
+  min-width: 170px;
   white-space: normal;
+  scroll-snap-align: start;
 }
 
 .compare-table .col-model > span {
@@ -1071,14 +1341,22 @@ h2:focus-visible {
 }
 
 .model-head-stats {
+  /* Wraps inside the column instead of overflowing to the left. */
+  white-space: normal;
+}
+
+/* Each figure stays whole; the line breaks between them when the column is narrow. */
+.model-head-stat {
+  display: inline-block;
   white-space: nowrap;
 }
 
 .compare-table .col-model > .model-head-totals {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 4px 8px;
   margin-top: 6px;
 }
 
@@ -1117,7 +1395,9 @@ h2:focus-visible {
   position: sticky;
   left: 0;
   z-index: 1;
-  min-width: 7.5rem;
+  width: var(--clip-col-w);
+  min-width: var(--clip-col-w);
+  max-width: var(--clip-col-w);
   padding: 8px 14px;
   background: var(--surface);
   box-shadow: inset -1px 0 0 var(--hairline);
@@ -1839,13 +2119,12 @@ tbody th {
     white-space: nowrap;
   }
 
-  .compare-table .col-clip {
-    min-width: 6.5rem;
-    padding: 8px 10px;
+  .compare-wrap {
+    --clip-col-w: 6.5rem;
   }
 
-  .compare-table .col-model {
-    min-width: 8.5rem;
+  .compare-table .col-clip {
+    padding: 8px 10px;
   }
 
   .clip-page-header {

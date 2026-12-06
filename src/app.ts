@@ -1,4 +1,5 @@
 import { detectBackend, getDeviceInfo } from "./device/device-info";
+import { effectiveBackend } from "./device/resolve-backend";
 import { isWebSpeechSupported } from "./engines/web-speech/web-speech-engine";
 import { WhisperEngine } from "./engines/whisper/whisper-engine";
 import { syncWithClip } from "./log/entry";
@@ -14,6 +15,7 @@ import { createClipActions } from "./ui/clip-actions";
 import { createClipPage } from "./ui/clip-page";
 import { createComparePage } from "./ui/compare-page";
 import { createFrameBatcher } from "./ui/frame-batch";
+import { createLivePage } from "./ui/live-page";
 import { confirmDialog } from "./ui/dialog";
 import { h } from "./ui/dom";
 import { exportBlockedReason, openExport } from "./ui/export-dialog";
@@ -26,7 +28,7 @@ import { createModelsPanel } from "./ui/panels/models-panel";
 import { createSettingsPanel } from "./ui/panels/settings-panel";
 import { createSummaryPanel } from "./ui/panels/summary-panel";
 import { createRecordingController } from "./ui/recording";
-import { parseRoute, resultsHash } from "./ui/route";
+import { liveHash, parseRoute, resultsHash } from "./ui/route";
 
 const APP_TITLE = "Speech-to-Text Comparison";
 
@@ -43,6 +45,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     settings: loadSettings(),
     device: null,
     backend: null,
+    backendDetected: null,
     clips: [],
     runs: {},
     entries: [],
@@ -58,6 +61,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     micBusy: true,
     playingClipId: null,
     queueRunning: false,
+    liveActive: false,
   });
 
   const status = h("p", { class: "status-line", role: "status", "aria-live": "polite" });
@@ -69,7 +73,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     });
   };
 
-  const engine = new WhisperEngine();
+  const engine = new WhisperEngine({ backendPreference: store.get().settings.backend });
   /** Clips deleted in this session; late runner output for them is dropped. */
   const deleted = new Set<string>();
   const device = (): DeviceInfo => {
@@ -158,9 +162,35 @@ export async function startApp(root: HTMLElement): Promise<void> {
   });
 
   function updateSettings(patch: Partial<Settings>): void {
-    const settings = { ...store.get().settings, ...patch };
+    const before = store.get().settings;
+    if (patch.backend !== undefined && patch.backend !== before.backend) {
+      const why = models.backendBlockedReason();
+      if (why !== null) {
+        // The control is disabled while blocked; this guards a change that races with a run starting.
+        announce(why);
+        store.set({ settings: { ...before } });
+        return;
+      }
+    }
+    const settings = { ...before, ...patch };
     saveSettings(settings);
     store.set({ settings });
+    if (settings.backend !== before.backend) applyBackendPreference();
+  }
+
+  /**
+   * The store's backend is the effective one (what sizes, dtypes and cache checks are for). A model
+   * loaded on the previous backend is unloaded so the next run reloads on the new one.
+   */
+  function applyBackendPreference(): void {
+    const { backendDetected, settings } = store.get();
+    engine.setBackendPreference(settings.backend);
+    if (backendDetected) store.set({ backend: effectiveBackend(backendDetected, settings.backend) });
+    announce(`Backend for local models set to ${settings.backend === "auto" ? "automatic" : settings.backend === "wasm" ? "WASM" : "WebGPU"}.`);
+    engine
+      .unload()
+      .catch((err: unknown) => announce(`The loaded model could not be unloaded. ${err instanceof Error ? err.message : String(err)}`))
+      .finally(() => void models.refresh());
   }
 
   function toggleModel(id: ModelId): void {
@@ -177,7 +207,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   /** Queues every replay run that has not happened yet, then starts the runner. */
   function processPending(): void {
     const s = store.get();
-    if (s.recording || s.queueRunning) return;
+    if (s.recording || s.queueRunning || s.liveActive) return;
     const pending = unprocessedRuns(s.clips, s.runs, s.entries);
     if (pending.length === 0) return;
     for (const { clip, models: ids } of pending) runner.enqueue(clip, ids);
@@ -233,13 +263,14 @@ export async function startApp(root: HTMLElement): Promise<void> {
       removeAll: () => void models.removeAll(),
       blockedReason: () => models.blockedReason(),
     }),
-    settings: createSettingsPanel(store, updateSettings),
+    settings: createSettingsPanel(store, updateSettings, () => models.backendBlockedReason()),
     info: createInfoPanel(store),
     summary: createSummaryPanel(store),
   };
   const compareButton = h("a", { class: "button", href: resultsHash() }, "Compare clips");
   const recordNavLink = h("a", { class: "tab", href: "#/" }, "Record");
   const compareNavLink = h("a", { class: "tab", href: resultsHash() }, "Compare");
+  const liveNavLink = h("a", { class: "tab", href: liveHash() }, "Live");
   const navButton = (label: string, onclick: () => void) =>
     h("button", { type: "button", class: "button button-text", onclick }, label);
   const clipsCount = h("span", { class: "count" });
@@ -269,7 +300,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   const renderProcess = (s: AppState): void => {
     const n = unprocessedRuns(s.clips, s.runs, s.entries).length;
     processButton.textContent = n === 0 ? "Process clips" : `Process ${n} ${n === 1 ? "clip" : "clips"}`;
-    processButton.disabled = n === 0 || s.recording || s.queueRunning;
+    processButton.disabled = n === 0 || s.recording || s.queueRunning || s.liveActive;
   };
   store.subscribe(renderProcess);
   renderProcess(store.get());
@@ -297,6 +328,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     },
   });
   clipPage.element.hidden = true;
+  const livePage = createLivePage({ store, engine, models, openModels: () => panels.models.open() });
   const queuePage = h(
     "div",
     { class: "queue-page" },
@@ -343,7 +375,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
         h("span", { class: "wordmark-head" }, "Speech-to-Text"),
         h("span", { class: "wordmark-tail" }, " Comparison"),
       ),
-      h("nav", { class: "tabs", "aria-label": "Pages" }, recordNavLink, compareNavLink),
+      h("nav", { class: "tabs", "aria-label": "Pages" }, recordNavLink, compareNavLink, liveNavLink),
       h(
         "nav",
         { class: "utility-nav", "aria-label": "Panels" },
@@ -360,18 +392,27 @@ export async function startApp(root: HTMLElement): Promise<void> {
     queuePage,
     comparePage,
     clipPage.element,
+    livePage.element,
   );
 
   /** The heading of the page that is showing. */
   const currentHeading = (): HTMLElement => {
     const page = parseRoute(location.hash).page;
+    if (page === "live") return livePage.heading;
     return page === "clip" ? clipPage.heading : page === "results" ? compareHeading : clipsHeading;
   };
   clipActions.setFallbackFocus(() => currentHeading().focus({ preventScroll: true }));
 
   const updateTitle = (): void => {
     const route = parseRoute(location.hash);
-    const page = route.page === "queue" ? "Record" : route.page === "results" ? "Compare" : clipPage.title();
+    const page =
+      route.page === "queue"
+        ? "Record"
+        : route.page === "results"
+          ? "Compare"
+          : route.page === "live"
+            ? "Live"
+            : clipPage.title();
     document.title = `${page} - ${APP_TITLE}`;
   };
   store.subscribe(() => {
@@ -384,12 +425,18 @@ export async function startApp(root: HTMLElement): Promise<void> {
     queuePage.hidden = route.page !== "queue";
     comparePage.hidden = route.page !== "results";
     clipPage.element.hidden = route.page !== "clip";
+    livePage.element.hidden = route.page !== "live";
+    // Leaving the Live page stops a running session and releases the microphone.
+    if (route.page !== "live") livePage.leave();
     root.classList.toggle("page-results", route.page !== "queue");
     if (route.page === "clip") clipPage.show(route.clipId);
     recordNavLink.toggleAttribute("aria-current", route.page === "queue");
     if (route.page === "queue") recordNavLink.setAttribute("aria-current", "page");
-    compareNavLink.toggleAttribute("aria-current", route.page !== "queue");
-    if (route.page !== "queue") compareNavLink.setAttribute("aria-current", route.page === "results" ? "page" : "true");
+    const compareCurrent = route.page === "results" || route.page === "clip";
+    compareNavLink.toggleAttribute("aria-current", compareCurrent);
+    if (compareCurrent) compareNavLink.setAttribute("aria-current", route.page === "results" ? "page" : "true");
+    liveNavLink.toggleAttribute("aria-current", route.page === "live");
+    if (route.page === "live") liveNavLink.setAttribute("aria-current", "page");
     updateTitle();
     if (moveFocus) {
       currentHeading().focus({ preventScroll: true });
@@ -402,7 +449,11 @@ export async function startApp(root: HTMLElement): Promise<void> {
   // Start-up: device, backend, crash recovery, then restore the earlier session.
   announce("Preparing.");
   const [deviceInfo, backend] = await Promise.all([getDeviceInfo(), detectBackend()]);
-  store.set({ device: deviceInfo, backend });
+  store.set({
+    device: deviceInfo,
+    backendDetected: backend,
+    backend: effectiveBackend(backend, store.get().settings.backend),
+  });
   const recovered = await db.recoverCrash(deviceInfo);
   const clips = await db.listClips();
   // Earlier clips and entries are always restored silently.

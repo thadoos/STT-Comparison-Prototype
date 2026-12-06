@@ -1,4 +1,5 @@
 import { wasmThreads } from "../../device/device-info";
+import { describeBackend } from "../../device/resolve-backend";
 import { NORMALISER_VERSION } from "../../metrics/normalise";
 import type { AppState, Store } from "../../state/store";
 import { APP_VERSION, TRANSFORMERS_VERSION } from "../../version";
@@ -19,7 +20,7 @@ export function createInfoPanel(store: Store<AppState>): Panel {
     const isolated = globalThis.crossOriginIsolated === true;
     const rows: [string, string][] = [
       ["Session", s.sessionId],
-      ["Backend for local models", b ? (b.backend === "webgpu" ? "WebGPU" : "WASM") : "Detecting"],
+      ["Backend for local models", describeBackend(b, s.backendDetected, s.settings.backend)],
       ["Reason", b?.reason ?? ""],
       ["GPU adapter", d?.gpuAdapter ?? "Not available"],
       ["16-bit float shaders", b ? yesNo(b.hasShaderF16) : ""],

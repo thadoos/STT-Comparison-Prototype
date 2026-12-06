@@ -17,7 +17,7 @@ function makeClip(index = 1, referenceText = "turn on the light"): Clip {
 function makeEntry(over: { finalText?: string; error?: LogEntry["error"]; clip?: Clip } = {}): LogEntry {
   return buildEntry({
     sessionId: "abcdef12-0000", clip: over.clip ?? makeClip(), model: "whisper-tiny.en", engine: "whisper-local", backend: "wasm",
-    backendDetail: { dtype: { encoder_model: "q8" }, threads: 4, crossOriginIsolated: true, processing: null },
+    backendDetail: { dtype: { encoder_model: "q8" }, threads: 4, crossOriginIsolated: true, processing: null, backendPreference: "wasm" },
     mode: "replay",
     device: { userAgent: "ua", platform: "p", memoryGb: 8, cores: 4, webgpu: true, gpuAdapter: null, storagePersisted: false },
     run: { batchId: "b", order: 0, clipIndex: 1, warmup: false, concurrentRecording: false, timestamp: "t" },
@@ -70,10 +70,31 @@ describe("toCsv", () => {
     expect(header.split(",")).toContain("timings.processingMs");
     expect(header.split(",")).toContain("accuracy.wer");
   });
+  it("has accuracy.werPunct right after accuracy.wer", () => {
+    expect(CSV_COLUMNS.indexOf("accuracy.werPunct")).toBe(CSV_COLUMNS.indexOf("accuracy.wer") + 1);
+    const clip = makeClip(1, "What time is it?");
+    const row = parseCsv(toCsv([makeEntry({ clip, finalText: "what time is it" })]))[1] ?? [];
+    expect(Number(row[CSV_COLUMNS.indexOf("accuracy.wer")])).toBe(0);
+    expect(Number(row[CSV_COLUMNS.indexOf("accuracy.werPunct")])).toBeCloseTo(0.2);
+  });
+  it("computes werPunct for old entries that lack it (CSV and JSON)", () => {
+    const clip = makeClip(1, "What time is it?");
+    const e = makeEntry({ clip, finalText: "what time is it" });
+    const { werPunct: _drop, ...oldAccuracy } = e.accuracy;
+    const old = { ...e, accuracy: oldAccuracy } as unknown as LogEntry;
+    const row = parseCsv(toCsv([old]))[1] ?? [];
+    expect(Number(row[CSV_COLUMNS.indexOf("accuracy.werPunct")])).toBeCloseTo(0.2);
+    expect(JSON.parse(toJson([old]))[0].accuracy.werPunct).toBeCloseTo(0.2);
+  });
   it("quotes a transcript containing a comma and a quote", () => {
     const csv = toCsv([makeEntry({ finalText: 'say "hi", please' })]);
     expect(csv).toContain('"say ""hi"", please"');
     expect(parseCsv(csv)[1]?.[CSV_COLUMNS.indexOf("finalText")]).toBe('say "hi", please');
+  });
+  it("has the backend preference column right after backend", () => {
+    expect(CSV_COLUMNS.indexOf("backendDetail.backendPreference")).toBe(CSV_COLUMNS.indexOf("backend") + 1);
+    const row = parseCsv(toCsv([makeEntry()]))[1] ?? [];
+    expect(row[CSV_COLUMNS.indexOf("backendDetail.backendPreference")]).toBe("wasm");
   });
   it("uses CRLF, one row per entry, and empty cells for null", () => {
     const csv = toCsv([makeEntry(), makeEntry()]);

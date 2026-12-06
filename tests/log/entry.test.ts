@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildEntry, syncWithClip, withReference, type BuildEntryInput } from "../../src/log/entry";
-import { isValidTags, type DeviceInfo } from "../../src/log/schema";
+import { buildEntry, syncWithClip, withReference, withWerPunct, type BuildEntryInput } from "../../src/log/entry";
+import { isValidTags, type DeviceInfo, type LogEntry } from "../../src/log/schema";
 import { DEFAULT_TAGS, type Clip } from "../../src/types";
 
 const device: DeviceInfo = {
@@ -52,6 +52,22 @@ describe("buildEntry", () => {
     const r = withReference(e, "turn on the lamp");
     expect(r.referenceText).toBe("turn on the lamp");
     expect(r.accuracy.wer).toBe(0.25);
+    expect(r.accuracy.werPunct).toBe(0.25);
+  });
+  it("withReference recomputes werPunct, which counts punctuation", () => {
+    const e = buildEntry(makeInput({ clip: makeClip(1, ""), finalText: "what time is it" }));
+    expect(e.accuracy.werPunct).toBeNull();
+    const r = withReference(e, "What time is it?");
+    expect(r.accuracy.wer).toBe(0);
+    expect(r.accuracy.werPunct).toBeCloseTo(1 / 5);
+  });
+  it("withWerPunct fills an old entry lacking it and keeps current entries", () => {
+    const e = buildEntry(makeInput({ clip: makeClip(1, "What time is it?"), finalText: "what time is it" }));
+    expect(withWerPunct(e)).toBe(e);
+    const { werPunct: _drop, ...oldAccuracy } = e.accuracy;
+    const old = { ...e, accuracy: oldAccuracy } as unknown as LogEntry;
+    expect(withWerPunct(old).accuracy.werPunct).toBeCloseTo(1 / 5);
+    expect(old.accuracy).not.toHaveProperty("werPunct");
   });
   it("audio.file is clip-007-<first 8 chars of the clip id>.wav for index 7", () => {
     const clip = { ...makeClip(7), id: "0123abcd-ef45-6789-0000-111122223333" };
@@ -96,7 +112,7 @@ describe("warm-up overrides", () => {
     const e = buildEntry(makeInput({ audio: warmAudio, referenceText: "", run: warmRun }));
     expect(e.audio).toEqual(warmAudio);
     expect(e.referenceText).toBe("");
-    expect(e.accuracy).toEqual({ wer: null, subs: null, dels: null, ins: null, cer: null, exactMatch: null });
+    expect(e.accuracy).toEqual({ wer: null, werPunct: null, subs: null, dels: null, ins: null, cer: null, exactMatch: null });
     expect(e.timings.rtf).toBe(0.5);
   });
 

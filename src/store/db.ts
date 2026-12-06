@@ -1,7 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import { buildEntry, WARMUP_AUDIO } from "../log/entry";
 import type { DeviceInfo, LogEntry } from "../log/schema";
-import type { Clip, ModelId } from "../types";
+import type { BackendPreference, Clip, ModelId } from "../types";
 
 /** What the runner was doing when the marker was last written. */
 export type RunPhase = "load" | "warmup" | "run";
@@ -14,6 +14,8 @@ export interface InProgress {
   order: number;
   clipIndex: number;
   backend: "webgpu" | "wasm";
+  /** Absent in markers written before the setting existed. */
+  backendPreference?: BackendPreference;
   startedAt: string;
   revision?: string;
   phase: RunPhase;
@@ -134,6 +136,7 @@ export async function recoverCrash(device: DeviceInfo): Promise<LogEntry | null>
       threads: marker.threads ?? null,
       crossOriginIsolated: marker.crossOriginIsolated ?? false,
       processing: null,
+      ...(marker.backendPreference ? { backendPreference: marker.backendPreference } : {}),
     },
     mode: "replay",
     device,

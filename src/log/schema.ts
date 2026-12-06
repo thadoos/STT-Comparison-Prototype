@@ -1,5 +1,5 @@
 import type { Accuracy } from "../metrics/accuracy";
-import type { AppliedCapture, ClipTags, ModelId } from "../types";
+import type { AppliedCapture, BackendPreference, ClipTags, ModelId } from "../types";
 
 export interface DeviceInfo {
   userAgent: string;
@@ -25,6 +25,8 @@ export interface LogEntry {
     threads: number | null;
     crossOriginIsolated: boolean;
     processing: "on-device" | "cloud" | "unknown" | null;
+    /** The tester's backend setting for local models; absent for Web Speech and on older entries. */
+    backendPreference?: BackendPreference;
   };
   mode: "replay" | "live-only";
   device: DeviceInfo;

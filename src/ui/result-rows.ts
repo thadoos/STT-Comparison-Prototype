@@ -1,4 +1,5 @@
 import type { LogEntry } from "../log/schema";
+import { werPunctOf } from "../metrics/accuracy";
 import { getEntry } from "../models/catalogue";
 import type { RunState } from "../queue/runner";
 import { runKey } from "../state/store";
@@ -104,7 +105,11 @@ function view(row: RowData): View {
   }
   const t = entry.timings;
   const metrics: Metric[] = [];
-  if (entry.accuracy.wer !== null) metrics.push({ label: "WER", value: formatPercent(entry.accuracy.wer) });
+  if (entry.accuracy.wer !== null) {
+    metrics.push({ label: "WER", value: formatPercent(entry.accuracy.wer) });
+    const withPunct = werPunctOf(entry);
+    if (withPunct !== null) metrics.push({ label: "WER with punctuation", value: formatPercent(withPunct) });
+  }
   if (live) {
     if (t.firstTextMs !== null) metrics.push({ label: "First text", value: formatMs(t.firstTextMs) });
     if (t.processingMs !== null) metrics.push({ label: "Final after stop", value: formatMs(t.processingMs) });

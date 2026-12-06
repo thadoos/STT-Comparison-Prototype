@@ -42,6 +42,9 @@ export interface Clip {
   tags: ClipTags;
   models: ModelId[];
 }
+/** Which backend local Whisper models run on: the detected one, or one forced by the tester. */
+export type BackendPreference = "auto" | "webgpu" | "wasm";
+export const BACKEND_PREFERENCES: readonly BackendPreference[] = ["auto", "webgpu", "wasm"];
 export interface Settings {
   capture: CaptureSettings;
   selectedModels: ModelId[];
@@ -49,6 +52,7 @@ export interface Settings {
   timeoutMinMs: number;
   timeoutMultiplier: number;
   webSpeechLang: string;
+  backend: BackendPreference;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -58,6 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   timeoutMinMs: 60000,
   timeoutMultiplier: 30,
   webSpeechLang: "en-GB",
+  backend: "auto",
 };
 
 export const DEFAULT_TAGS: ClipTags = { condition: "normal", type: "command", note: "" };

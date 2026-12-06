@@ -24,9 +24,11 @@ export interface ModelManager {
   isCached(id: ModelId): Promise<boolean>;
   /** Asks for persistent storage once, on the first download. */
   ensurePersistence(): Promise<void>;
-  /** Starts the runner, or defers it until a download or deletion from the models panel finishes. */
+  /** Starts the runner, or defers it until a panel download or deletion, or a Live session, finishes. */
   startRunner(): void;
   blockedReason(): string | null;
+  /** Why the backend setting cannot change now (recording, queue, Live, or a model download or deletion), or null. */
+  backendBlockedReason(): string | null;
   download(id: ModelId): Promise<void>;
   remove(id: ModelId): Promise<void>;
   removeAll(): Promise<void>;
@@ -43,6 +45,16 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
   let lock: string | null = null;
   let startWhenFree = false;
   let persistenceRequested = false;
+
+  /** A deferred start waits for both the lock and Live to be free. */
+  const startIfFree = (): void => {
+    if (!startWhenFree || lock !== null || store.get().liveActive) return;
+    startWhenFree = false;
+    deps.runner().start();
+  };
+  store.subscribe((s) => {
+    if (!s.liveActive) startIfFree();
+  });
 
   const dtypeOf = (id: ModelId): Record<string, string> => {
     const b = store.get().backend;
@@ -66,10 +78,7 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
       try {
         await manager.refresh();
       } finally {
-        if (startWhenFree) {
-          startWhenFree = false;
-          deps.runner().start();
-        }
+        startIfFree();
       }
     }
   }
@@ -103,13 +112,21 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
     },
 
     startRunner() {
-      if (lock !== null) startWhenFree = true;
+      if (lock !== null || store.get().liveActive) startWhenFree = true;
       else deps.runner().start();
     },
 
     blockedReason() {
       if (deps.runner().isRunning) return "Models cannot be downloaded or deleted while the queue is running.";
+      if (store.get().liveActive) return "Models cannot be downloaded or deleted while Live is running.";
       return lock;
+    },
+
+    backendBlockedReason() {
+      if (store.get().recording) return "The backend cannot be changed while recording.";
+      if (deps.runner().isRunning) return "The backend cannot be changed while the queue is running.";
+      if (store.get().liveActive) return "The backend cannot be changed while Live is running.";
+      return lock === null ? null : `${lock} The backend cannot be changed until it finishes.`;
     },
 
     async download(id) {

@@ -43,6 +43,20 @@ describe("loadSettings", () => {
     expect(s.timeoutMinMs).toBe(DEFAULT_SETTINGS.timeoutMinMs);
     expect(s.unloadAfterBatch).toBe(true);
   });
+  it("defaults the backend to auto when absent (settings saved before the field existed)", () => {
+    data.set(KEY, JSON.stringify({ unloadAfterBatch: true }));
+    expect(loadSettings().backend).toBe("auto");
+  });
+  it("accepts each backend preference and falls back to auto for unknown values", () => {
+    for (const backend of ["auto", "webgpu", "wasm"] as const) {
+      data.set(KEY, JSON.stringify({ backend }));
+      expect(loadSettings().backend).toBe(backend);
+    }
+    for (const backend of ["cpu", "WASM", 3, null, {}]) {
+      data.set(KEY, JSON.stringify({ backend }));
+      expect(loadSettings().backend).toBe("auto");
+    }
+  });
   it("round-trips valid settings", () => {
     const s: Settings = {
       capture: { echoCancellation: "off", noiseSuppression: "on", autoGainControl: "default" },
@@ -51,6 +65,7 @@ describe("loadSettings", () => {
       timeoutMinMs: 1000,
       timeoutMultiplier: 5,
       webSpeechLang: "en-US",
+      backend: "webgpu",
     };
     saveSettings(s);
     expect(loadSettings()).toEqual(s);

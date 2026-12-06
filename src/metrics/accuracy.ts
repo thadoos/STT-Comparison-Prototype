@@ -1,7 +1,13 @@
-import { normalise } from "./normalise";
+import { normalise, normaliseWithPunctuation } from "./normalise";
 
 export interface Accuracy {
   wer: number | null;
+  /**
+   * WER over `normaliseWithPunctuation` tokens: sentence marks count as words, so missing, extra or wrong
+   * marks are errors. Null exactly when `wer` is null (reference without words). Missing on entries
+   * stored before normaliser version "2"; use `werWithPunctuation` for those.
+   */
+  werPunct: number | null;
   subs: number | null;
   dels: number | null;
   ins: number | null;
@@ -40,9 +46,35 @@ function align(ref: string[], hyp: string[]): Counts {
   return c;
 }
 
+function tokens(s: string): string[] {
+  return s === "" ? [] : s.split(" ");
+}
+
+/**
+ * Word error rate counting punctuation marks as tokens (case-insensitive). Null when the reference has
+ * no words (a reference of only marks is null too, matching `wer`). Marks the reference lacks count as insertions.
+ */
+export function wordErrorRateWithPunctuation(reference: string, hypothesis: string): number | null {
+  if (normalise(reference) === "") return null;
+  const ref = tokens(normaliseWithPunctuation(reference));
+  const hyp = tokens(normaliseWithPunctuation(hypothesis));
+  const c = align(ref, hyp);
+  return (c.subs + c.dels + c.ins) / ref.length;
+}
+
+/** Same as `wordErrorRateWithPunctuation` for entry-like objects; also computes it for old entries lacking `accuracy.werPunct`. */
+export function werWithPunctuation(e: { referenceText: string; finalText: string }): number | null {
+  return wordErrorRateWithPunctuation(e.referenceText, e.finalText);
+}
+
+/** `accuracy.werPunct` of an entry, computed on the fly when an old stored entry lacks it. */
+export function werPunctOf(e: { referenceText: string; finalText: string; accuracy: { werPunct?: number | null } }): number | null {
+  return e.accuracy.werPunct !== undefined ? e.accuracy.werPunct : werWithPunctuation(e);
+}
+
 export function computeAccuracy(reference: string, hypothesis: string): Accuracy {
   const ref = normalise(reference);
-  if (ref === "") return { wer: null, subs: null, dels: null, ins: null, cer: null, exactMatch: null };
+  if (ref === "") return { wer: null, werPunct: null, subs: null, dels: null, ins: null, cer: null, exactMatch: null };
   const hyp = normalise(hypothesis);
   const refWords = ref.split(" ");
   const hypWords = hyp === "" ? [] : hyp.split(" ");
@@ -52,6 +84,7 @@ export function computeAccuracy(reference: string, hypothesis: string): Accuracy
   const ch = align(refChars, hypChars);
   return {
     wer: (w.subs + w.dels + w.ins) / refWords.length,
+    werPunct: wordErrorRateWithPunctuation(reference, hypothesis),
     subs: w.subs,
     dels: w.dels,
     ins: w.ins,

@@ -20,7 +20,7 @@ export interface ClipActionDeps {
 const EDIT_DEBOUNCE_MS = 400;
 
 /** Writes to the clipboard, falling back to a hidden textarea where the async API is missing or refused. */
-async function copyToClipboard(text: string): Promise<void> {
+export async function copyToClipboard(text: string): Promise<void> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);

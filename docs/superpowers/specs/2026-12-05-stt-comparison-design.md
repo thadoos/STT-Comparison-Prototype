@@ -102,6 +102,7 @@ An engine registry mapping engine and model IDs to factories was planned but not
 
 - Runs in one dedicated web worker. The main thread never runs inference.
 - Backend check is explicit: request a WebGPU adapter (`navigator.gpu?.requestAdapter()`); if it fails or is absent, use WASM. Log the result and the reason.
+- The settings panel offers "Backend for local models": Auto (the detected backend, default), WebGPU or WASM. A forced WebGPU never falls back to WASM: if WebGPU is unavailable, loading a model fails with an `unsupported` error. WASM and WebGPU use different model files, so cache state and download sizes follow the effective backend. The setting cannot change while recording, while the queue or Live is running, or during a model download or deletion; changing it unloads the loaded model.
 - WASM thread count: log `crossOriginIsolated` and the thread count actually configured.
 - Only one model is loaded at a time. Loading a different model first disposes the current one.
 - Interim text: use the Transformers.js streamer callback to emit `interim` events as tokens decode. `firstTextMs` is the time to the first decoded token. If streaming proves unreliable, fall back to final text only and set `firstTextMs` equal to `processingMs`.
@@ -160,7 +161,8 @@ An engine registry mapping engine and model IDs to factories was planned but not
 
 ## 12. Metrics and accuracy
 
-- One shared normaliser for all engines: lowercase, strip punctuation, collapse whitespace, convert digits to words (numbers up to the millions). The normaliser has a version, logged with each entry.
+- One shared normaliser for all engines: lowercase, strip punctuation, collapse whitespace, convert digits to words (numbers up to the millions). The normaliser has a version, logged with each entry (`versions.normaliser`).
+- Two WER variants, both case-insensitive. `accuracy.wer` ignores punctuation (all of it is stripped). `accuracy.werPunct` ("WER with punctuation") keeps the marks `. , ? ! ; :` as standalone tokens (adjacent identical marks collapse to one, so "..." is one token) so missing, extra or wrong marks count as errors; quotes, brackets, hyphens and dashes are still treated as spaces. `werPunct` is null exactly when `wer` is null. Normaliser version "1" has only the first variant; "2" adds the second without changing the first. Entries stored under "1" lack `werPunct`; it is computed from `referenceText` and `finalText` where displayed, aggregated or exported, and storage is not rewritten.
 - Word error rate computed by word-level Levenshtein alignment, giving substitution, deletion and insertion counts. Character error rate computed the same way at character level. Exact match on normalised text.
 - All accuracy values recompute when the reference text is edited.
 - Flags: empty or very short output (fewer than 2 characters after normalisation) is flagged as a possible failure.
@@ -169,13 +171,13 @@ An engine registry mapping engine and model IDs to factories was planned but not
   - Whisper: `processingMs` runs from posting the clip to the worker until the final text arrives on the main thread. `timings.generateMs` (measured inside the worker) covers inference only. `firstTextMs` is the first streamed token. `tMs = 0` is the post to the worker.
   - Web Speech: `tMs = 0` is recording start. `firstTextMs` is the first interim result. `processingMs` runs from stop until the last final result. `rtf` is `null`.
   - Model load and warm-up are never included in `processingMs`.
-- Summary panel: per model, filterable by condition tag. Median WER, median processing time, median RTF, failure rate. Warm-up and concurrent-recording runs are excluded from the summary. Web Speech is reported separately (median first text and median finalisation latency) and excluded from RTF medians.
+- Summary panel: per model, filterable by condition tag. Median WER and WER with punctuation, median processing time, median RTF, failure rate. Warm-up and concurrent-recording runs are excluded from the summary. Web Speech is reported separately (median first text and median finalisation latency) and excluded from RTF medians.
 
 ## 13. Logging and export
 
 ### 13.1 Log schema
 
-One entry per clip per engine run. The schema from the requirements (`docs/requirements.md`, section 8) is kept unchanged. Added fields: `schemaVersion`, `backendDetail`, `device.platform`, `device.gpuAdapter`, `device.storagePersisted`, `capture.nativeSampleRate`, `audio.tooQuiet`, `run.batchId`, `run.clipIndex`, `run.concurrentRecording`, `timings.generateMs`, `timings.modelLoad`, `output`, `accuracy.cer`, `accuracy.exactMatch`, `versions.onnxruntime`, `versions.normaliser`. `versions.app` identifies the build as `<package version>+<commit>` (Netlify `COMMIT_REF`, else the local git commit with `-dirty` for uncommitted changes, else `unknown`). No field may change meaning once data is collected; changes increment `schemaVersion`.
+One entry per clip per engine run. The schema from the requirements (`docs/requirements.md`, section 8) is kept unchanged. Added fields: `schemaVersion`, `backendDetail`, `device.platform`, `device.gpuAdapter`, `device.storagePersisted`, `capture.nativeSampleRate`, `audio.tooQuiet`, `run.batchId`, `run.clipIndex`, `run.concurrentRecording`, `timings.generateMs`, `timings.modelLoad`, `output`, `accuracy.cer`, `accuracy.exactMatch`, `accuracy.werPunct`, `versions.onnxruntime`, `versions.normaliser`. `versions.app` identifies the build as `<package version>+<commit>` (Netlify `COMMIT_REF`, else the local git commit with `-dirty` for uncommitted changes, else `unknown`). No field may change meaning once data is collected; changes increment `schemaVersion`. Purely additive fields do not: `accuracy.werPunct` was added with normaliser version "2" while `schemaVersion` stays 1, and readers treat it as absent on older entries.
 
 ```json
 {
@@ -198,13 +200,13 @@ One entry per clip per engine run. The schema from the requirements (`docs/requi
   "finalText": "...",
   "timings": { "firstTextMs": 0, "processingMs": 0, "generateMs": 0, "rtf": 0, "modelLoadMs": 0, "modelLoad": "cold | cached | none" },
   "output": { "interimCount": 0, "revisions": 0, "confidence": null, "suspectEmpty": false },
-  "accuracy": { "wer": null, "subs": null, "dels": null, "ins": null, "cer": null, "exactMatch": null },
+  "accuracy": { "wer": null, "werPunct": null, "subs": null, "dels": null, "ins": null, "cer": null, "exactMatch": null },
   "error": null,
   "versions": { "app": "0.1.0+a1b2c3d", "transformers": "4.3.2", "onnxruntime": "...", "model": "...", "normaliser": "..." }
 }
 ```
 
-`backendDetail.dtype` maps each model file to its precision (`null` for Web Speech). `backendDetail.threads` is the configured WASM thread count (`null` on WebGPU and for Web Speech). `backendDetail.processing` is `null` for Whisper and `on-device`, `cloud` or `unknown` for Web Speech. Warm-up entries describe the 1 s of silence (`audio.file` is empty) and have an empty `referenceText`, so their accuracy is `null`.
+`backendDetail.backendPreference` is the tester's backend setting for local models (`auto`, `webgpu` or `wasm`) when the run was made; `backend` stays the backend actually used. It is absent for Web Speech and on entries made before it existed (purely additive, `schemaVersion` stays 1), and it is a CSV column right after `backend`. `backendDetail.dtype` maps each model file to its precision (`null` for Web Speech). `backendDetail.threads` is the configured WASM thread count (`null` on WebGPU and for Web Speech). `backendDetail.processing` is `null` for Whisper and `on-device`, `cloud` or `unknown` for Web Speech. Warm-up entries describe the 1 s of silence (`audio.file` is empty) and have an empty `referenceText`, so their accuracy is `null`.
 
 `error` is `null` or one of `crash`, `oom`, `timeout`, `unsupported`, `other`, with a message.
 
@@ -237,7 +239,7 @@ The look follows the voice mode of AI chat apps: calm, uncluttered, large text, 
 +--------------------------------------------------+
 ```
 
-- Each clip shows its result rows: model name and backend, transcript (interim while running), status, processing time and WER when reference text exists.
+- Each clip shows its result rows: model name and backend, transcript (interim while running), status, processing time, WER and WER with punctuation when reference text exists.
 - Panels: model manager, settings (capture constraints, unload after run, timeout multiplier, Web Speech language), device information, summary.
 - Phone widths: rows stack vertically.
 - Accessibility: WCAG AA contrast, minimum 44 px targets, visible focus, status changes announced via `aria-live`, no time-limited interactions.

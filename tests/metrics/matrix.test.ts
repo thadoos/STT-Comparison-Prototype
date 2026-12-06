@@ -9,14 +9,16 @@ function clip(id: string, index: number, models: ModelId[] = []): Clip {
 }
 
 function entry(o: {
-  clip: string; model?: ModelId; wer?: number | null; first?: number | null; proc?: number | null;
+  clip: string; model?: ModelId; wer?: number | null; werPunct?: number | null; old?: boolean; ref?: string; text?: string; first?: number | null; proc?: number | null;
   rtf?: number | null; warmup?: boolean; error?: NonNullable<LogEntry["error"]>; empty?: boolean;
 }): LogEntry {
   return {
     clipId: o.clip,
     model: o.model ?? "whisper-tiny.en",
     run: { warmup: o.warmup ?? false },
-    accuracy: { wer: o.wer ?? null },
+    referenceText: o.ref ?? "",
+    finalText: o.text ?? "",
+    accuracy: o.old ? { wer: o.wer ?? null } : { wer: o.wer ?? null, werPunct: o.werPunct ?? null },
     timings: { firstTextMs: o.first ?? null, processingMs: o.proc ?? null, rtf: o.rtf ?? null },
     output: { suspectEmpty: o.empty ?? false },
     error: o.error ?? null,
@@ -55,13 +57,33 @@ describe("buildMatrix", () => {
   });
 
   it("reads the right field per metric", () => {
-    const es = wrap([entry({ clip: "a", wer: 0.1, first: 11, proc: 22, rtf: 0.3 })]);
-    const v = (metric: "wer" | "firstText" | "finalLatency" | "rtf") =>
+    const es = wrap([entry({ clip: "a", wer: 0.1, werPunct: 0.15, first: 11, proc: 22, rtf: 0.3 })]);
+    const v = (metric: "wer" | "werPunct" | "firstText" | "finalLatency" | "rtf") =>
       buildMatrix([clip("a", 1)], es, metric).rows[0]?.cells["whisper-tiny.en"]?.value;
     expect(v("wer")).toBe(0.1);
+    expect(v("werPunct")).toBe(0.15);
     expect(v("firstText")).toBe(11);
     expect(v("finalLatency")).toBe(22);
     expect(v("rtf")).toBe(0.3);
+  });
+
+  it("computes werPunct from reference and final text for old entries lacking it", () => {
+    const m = buildMatrix(
+      [clip("a", 1), clip("b", 2)],
+      wrap([
+        entry({ clip: "a", old: true, wer: 0, ref: "What time is it?", text: "what time is it" }),
+        entry({ clip: "b", old: true, ref: "", text: "hi" }),
+      ]),
+      "werPunct",
+    );
+    expect(m.rows[1]?.cells["whisper-tiny.en"]?.value).toBeCloseTo(0.2);
+    expect(m.rows[0]?.cells["whisper-tiny.en"]?.value).toBeNull();
+    expect(m.totals["whisper-tiny.en"]?.mean).toBeCloseTo(0.2);
+  });
+
+  it("keeps a stored werPunct of null (no reference) instead of recomputing", () => {
+    const m = buildMatrix([clip("a", 1)], wrap([entry({ clip: "a", werPunct: null, ref: "x y", text: "x" })]), "werPunct");
+    expect(m.rows[0]?.cells["whisper-tiny.en"]?.value).toBeNull();
   });
 
   it("counts errors but does not average them", () => {
@@ -123,6 +145,11 @@ describe("formatMetric", () => {
     expect(formatMetric("wer", 0.05)).toBe("5%");
     expect(formatMetric("wer", 1.5)).toBe("150%");
   });
+  it("formats werPunct as a percent like WER", () => {
+    expect(formatMetric("werPunct", 0.2)).toBe("20%");
+    expect(formatMetric("werPunct", 0.045)).toBe("4.5%");
+    expect(formatMetric("werPunct", null)).toBe("-");
+  });
   it("formats latencies", () => {
     expect(formatMetric("finalLatency", 840)).toBe("840 ms");
     expect(formatMetric("firstText", 999.4)).toBe("999 ms");
@@ -137,6 +164,12 @@ describe("formatMetric", () => {
 });
 
 describe("metricTone", () => {
+  it("grades werPunct like WER", () => {
+    expect(metricTone("werPunct", 0.1)).toBe("good");
+    expect(metricTone("werPunct", 0.25)).toBe("ok");
+    expect(metricTone("werPunct", 0.26)).toBe("bad");
+    expect(metricTone("werPunct", null)).toBe("none");
+  });
   it("grades WER at the boundaries", () => {
     expect(metricTone("wer", 0)).toBe("good");
     expect(metricTone("wer", 0.1)).toBe("good");

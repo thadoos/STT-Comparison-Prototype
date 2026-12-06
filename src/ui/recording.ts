@@ -239,7 +239,7 @@ export function createRecordingController(deps: RecordingDeps): { toggle(): void
   return {
     toggle() {
       const s = store.get();
-      if (s.micBusy) return;
+      if (s.micBusy || (s.liveActive && !s.recording)) return;
       void (s.recording ? stop() : start());
     },
   };

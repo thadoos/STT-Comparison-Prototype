@@ -1,15 +1,16 @@
 import { isDownloadDeclined, type LogEntry } from "../log/schema";
 import { MODEL_IDS, type Clip, type ModelId } from "../types";
-import { median } from "./accuracy";
+import { median, werPunctOf } from "./accuracy";
 
 /**
  * Metric and the entry field it reads:
  * - wer: accuracy.wer (fraction, null without a reference)
+ * - werPunct: accuracy.werPunct, computed from referenceText and finalText for entries stored without it
  * - firstText: timings.firstTextMs (time to first text)
  * - finalLatency: timings.processingMs (time from stop to final text)
  * - rtf: timings.rtf (real-time factor)
  */
-export type MatrixMetric = "wer" | "firstText" | "finalLatency" | "rtf";
+export type MatrixMetric = "wer" | "werPunct" | "firstText" | "finalLatency" | "rtf";
 
 export interface MatrixCell {
   entry: LogEntry;
@@ -48,6 +49,8 @@ function pick(e: LogEntry, metric: MatrixMetric): number | null {
   switch (metric) {
     case "wer":
       return e.accuracy.wer;
+    case "werPunct":
+      return werPunctOf(e);
     case "firstText":
       return e.timings.firstTextMs;
     case "finalLatency":
@@ -122,7 +125,7 @@ export function buildMatrix(
 
 export function formatMetric(metric: MatrixMetric, value: number | null): string {
   if (value === null) return "-";
-  if (metric === "wer") {
+  if (metric === "wer" || metric === "werPunct") {
     const pct = value * 100;
     return pct >= 10 ? `${Math.round(pct)}%` : `${pct.toFixed(1).replace(/\.0$/, "")}%`;
   }
@@ -132,7 +135,7 @@ export function formatMetric(metric: MatrixMetric, value: number | null): string
 }
 
 export function metricTone(metric: MatrixMetric, value: number | null): "good" | "ok" | "bad" | "none" {
-  if (metric !== "wer" || value === null) return "none";
+  if ((metric !== "wer" && metric !== "werPunct") || value === null) return "none";
   if (value <= 0.1) return "good";
   if (value <= 0.25) return "ok";
   return "bad";

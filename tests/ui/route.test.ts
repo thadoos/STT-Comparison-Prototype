@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipHash, parseRoute, resultsHash } from "../../src/ui/route";
+import { clipHash, liveHash, parseRoute, resultsHash } from "../../src/ui/route";
 
 describe("parseRoute", () => {
   it("treats empty and root hashes as the queue", () => {
@@ -11,6 +11,13 @@ describe("parseRoute", () => {
   it("parses the results page", () => {
     expect(parseRoute("#/results")).toEqual({ page: "results" });
     expect(parseRoute("#/results/")).toEqual({ page: "results" });
+  });
+
+  it("parses the live page", () => {
+    expect(parseRoute("#/live")).toEqual({ page: "live" });
+    expect(parseRoute("#/live/")).toEqual({ page: "live" });
+    expect(parseRoute("#/live/x")).toEqual({ page: "queue" });
+    expect(parseRoute(liveHash())).toEqual({ page: "live" });
   });
 
   it("parses a clip id", () => {

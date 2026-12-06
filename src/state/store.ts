@@ -1,3 +1,4 @@
+import type { DetectedBackend } from "../device/device-info";
 import type { DeviceInfo, LogEntry } from "../log/schema";
 import type { RunState } from "../queue/runner";
 import type { Clip, ModelId, Settings } from "../types";
@@ -57,7 +58,10 @@ export interface AppState {
   sessionId: string;
   settings: Settings;
   device: DeviceInfo | null;
-  backend: { backend: "webgpu" | "wasm"; reason: string; hasShaderF16: boolean; adapterInfo: string | null } | null;
+  /** The backend model files, sizes and cache checks are for: the detected one after the tester's preference. */
+  backend: DetectedBackend | null;
+  /** What the browser and device offer, whatever the preference. */
+  backendDetected: DetectedBackend | null;
   clips: Clip[];
   /** Keyed by `${clipId}:${model}`. */
   runs: Record<string, RunState>;
@@ -77,6 +81,8 @@ export interface AppState {
   playingClipId: string | null;
   /** True while the queue runner is processing batches. */
   queueRunning: boolean;
+  /** True from the start of a Live session until it has released the microphone and the engine. */
+  liveActive: boolean;
 }
 
 export function runKey(clipId: string, model: ModelId): string {

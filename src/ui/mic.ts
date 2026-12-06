@@ -27,6 +27,12 @@ export function levelToUnit(rms: number): number {
   return Math.min(1, Math.max(0, (db + 60) / 60));
 }
 
+function micHint(s: AppState): string {
+  if (s.liveActive && !s.recording) return "Live is running. Stop it on the Live page to record.";
+  if (s.micBusy) return s.recording ? "Saving the clip." : "Please wait.";
+  return s.recording ? "Recording. Select the button again to stop." : "Select the button to start recording.";
+}
+
 /** The central microphone button with level meter, elapsed time and live Web Speech text. */
 export function createMic(store: Store<AppState>, onToggle: () => void): HTMLElement {
   const button = h("button", {
@@ -56,20 +62,15 @@ export function createMic(store: Store<AppState>, onToggle: () => void): HTMLEle
 
   let prev: AppState | null = null;
   const render = (s: AppState): void => {
-    if (!prev || prev.recording !== s.recording || prev.micBusy !== s.micBusy) {
+    if (!prev || prev.recording !== s.recording || prev.micBusy !== s.micBusy || prev.liveActive !== s.liveActive) {
+      const blocked = s.micBusy || (s.liveActive && !s.recording);
       button.setAttribute("aria-pressed", String(s.recording));
       button.setAttribute("aria-label", s.recording ? "Stop recording" : "Start recording");
       button.classList.toggle("recording", s.recording);
       // aria-disabled keeps keyboard focus on the button; the click handler ignores busy clicks.
-      button.setAttribute("aria-disabled", String(s.micBusy));
+      button.setAttribute("aria-disabled", String(blocked));
       button.replaceChildren(icon(s.recording));
-      hint.textContent = s.micBusy
-        ? s.recording
-          ? "Saving the clip."
-          : "Please wait."
-        : s.recording
-          ? "Recording. Select the button again to stop."
-          : "Select the button to start recording.";
+      hint.textContent = micHint(s);
     }
     if (!prev || prev.level !== s.level || prev.recording !== s.recording) {
       const unit = s.recording ? levelToUnit(s.level) : 0;

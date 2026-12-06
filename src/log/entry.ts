@@ -1,4 +1,4 @@
-import { computeAccuracy, isSuspectEmpty } from "../metrics/accuracy";
+import { computeAccuracy, isSuspectEmpty, werPunctOf } from "../metrics/accuracy";
 import { NORMALISER_VERSION } from "../metrics/normalise";
 import { APP_VERSION, ONNXRUNTIME_VERSION, TRANSFORMERS_VERSION } from "../version";
 import type { Clip, ModelId } from "../types";
@@ -102,4 +102,13 @@ export function syncWithClip(entry: LogEntry, clip: Clip): LogEntry {
   if (!e.run.warmup && e.referenceText !== clip.referenceText) e = withReference(e, clip.referenceText);
   if (JSON.stringify(e.tags) !== JSON.stringify(clip.tags)) e = { ...e, tags: { ...clip.tags } };
   return e;
+}
+
+/**
+ * Entries stored before normaliser version "2" lack `accuracy.werPunct`. Returns the same object when present,
+ * else a copy with it computed. Used on read paths (export); storage is not rewritten.
+ */
+export function withWerPunct(entry: LogEntry): LogEntry {
+  if (entry.accuracy.werPunct !== undefined) return entry;
+  return { ...entry, accuracy: { ...entry.accuracy, werPunct: werPunctOf(entry) } };
 }
