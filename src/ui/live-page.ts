@@ -2,14 +2,14 @@ import type { LocalEngine } from "../engines/local/local-engine";
 import { WebSpeechLive, WhisperLive, type LiveCallbacks, type LivePhase, type LiveSession, type LiveStats } from "../live/session";
 import { LiveTranscript } from "../live/transcript";
 import { getEntry, selectDtype } from "../models/catalogue";
-import { BACKEND_LABELS, isLocalVariantKey, modelOf, variantParts, localVariantOf } from "../models/variant";
+import { BACKEND_LABELS, modelOf, localVariantOf } from "../models/variant";
 import type { AppState, Store } from "../state/store";
 import type { VariantKey } from "../types";
 import { copyToClipboard } from "./clip-actions";
 import { formatMs, h, uid } from "./dom";
 import { levelToUnit } from "./mic";
 import type { ModelManager } from "./model-manager";
-import { offeredVariants } from "./model-select";
+import { createModelSelect, offeredVariants } from "./model-select";
 
 export interface LivePageDeps {
   store: Store<AppState>;
@@ -60,7 +60,6 @@ function dtypeText(dtype: Record<string, string>): string {
 export function createLivePage(deps: LivePageDeps): LivePage {
   const { store, engine, models } = deps;
   const transcript = new LiveTranscript();
-  let selected: VariantKey | null = null;
   let session: LiveSession | null = null;
   /** The variant of the running session. */
   let sessionModel: VariantKey | null = null;
@@ -71,14 +70,16 @@ export function createLivePage(deps: LivePageDeps): LivePage {
 
   // ---------- Elements ----------
   const heading = h("h2", { id: "live-heading", class: "page-title", tabindex: -1 }, "Live");
-  const optionsId = uid("live-models");
-  const options = h("div", { class: "live-options", role: "radiogroup", "aria-labelledby": optionsId });
-  const modelsHint = h(
-    "div",
-    { class: "live-hint" },
-    h("p", { class: "muted" }, "No local models are downloaded. Download one in Models to try it live."),
-    h("button", { type: "button", class: "button button-small", onclick: () => deps.openModels() }, "Open Models"),
-  );
+  /** Selects a model (never deselects); fixed while a session runs. */
+  const pick = (key: VariantKey): void => {
+    if (session) return;
+    if (store.get().liveModel !== key) store.set({ liveModel: key });
+  };
+  const modelSelect = createModelSelect(store, pick, () => deps.openModels(), {
+    selectedKeys: (s) => (s.liveModel ? [s.liveModel] : []),
+    ariaLabel: "Model for live transcription",
+    hintText: "No local models are downloaded. Download one in Models to try it live.",
+  });
   const reasonId = uid("live-reason");
   const reason = h("p", { id: reasonId, class: "live-reason muted", hidden: true });
   const button = h("button", {
@@ -146,27 +147,25 @@ export function createLivePage(deps: LivePageDeps): LivePage {
       heading,
       h("p", { class: "page-sub" }, "Try one model in real time: talk, and its transcript appears as you go. Nothing is saved."),
     ),
+    modelSelect,
     h(
       "div",
-      { class: "recorder live-controls" },
-      h("h3", { id: optionsId, class: "section-label" }, "Model"),
-      options,
-      modelsHint,
-      micArea,
-    ),
-    h(
-      "section",
-      { class: "live-transcript", "aria-label": "Live transcript" },
+      { class: "live-main" },
+      h("div", { class: "recorder live-controls" }, micArea),
       h(
-        "div",
-        { class: "live-transcript-header" },
-        h("h3", { class: "live-transcript-title" }, "Transcript"),
-        h("div", { class: "live-transcript-actions" }, copyNote, copyButton, clearButton),
+        "section",
+        { class: "live-transcript", "aria-label": "Live transcript" },
+        h(
+          "div",
+          { class: "live-transcript-header" },
+          h("h3", { class: "live-transcript-title" }, "Transcript"),
+          h("div", { class: "live-transcript-actions" }, copyNote, copyButton, clearButton),
+        ),
+        lines,
+        empty,
+        announcer,
+        statsRow,
       ),
-      lines,
-      empty,
-      announcer,
-      statsRow,
     ),
   );
 
@@ -175,9 +174,11 @@ export function createLivePage(deps: LivePageDeps): LivePage {
   function choose(s: AppState): void {
     if (session) return;
     const offered = offeredVariants(s);
-    if (selected && offered.includes(selected)) return;
+    const current = s.liveModel;
+    if (current && offered.includes(current)) return;
     const loaded = engine.loadedVariant;
-    selected = loaded && offered.includes(loaded) ? loaded : (offered[0] ?? null);
+    const next = loaded && offered.includes(loaded) ? loaded : (offered[0] ?? null);
+    if (next !== current) store.set({ liveModel: next });
   }
 
   /** Why Start is unavailable, or null. */
@@ -185,8 +186,8 @@ export function createLivePage(deps: LivePageDeps): LivePage {
     if (s.recording) return "Stop the recording on the Record page first.";
     if (s.queueRunning) return "Live is unavailable while the queue is processing clips.";
     if (s.micBusy) return "Please wait.";
-    if (selected === null) return "No model is available. Download a model in Models.";
-    if (selected !== "web-speech") {
+    if (s.liveModel === null) return "No model is available. Download a model in Models.";
+    if (s.liveModel !== "web-speech") {
       const why = models.blockedReason();
       if (why) return why;
     }
@@ -194,45 +195,8 @@ export function createLivePage(deps: LivePageDeps): LivePage {
   }
 
   // ---------- Rendering ----------
-  let renderedOptions = "";
-  function renderOptions(s: AppState): void {
-    const offered = offeredVariants(s);
-    const key = JSON.stringify([offered, selected, session !== null, s.modelStatesReady]);
-    if (key === renderedOptions) return;
-    renderedOptions = key;
-    const focused = document.activeElement instanceof HTMLInputElement && options.contains(document.activeElement)
-      ? document.activeElement.value
-      : null;
-    options.replaceChildren(
-      ...offered.map((id) => {
-        const parts = variantParts(id);
-        const input = h("input", {
-          type: "radio",
-          name: "live-model",
-          value: id,
-          checked: selected === id,
-          disabled: session !== null,
-          onchange: () => {
-            selected = id;
-            render();
-          },
-        });
-        return h(
-          "label",
-          { class: "live-option" },
-          input,
-          h("span", { class: "live-option-name" }, parts.name),
-          h("span", { class: "live-option-note" }, parts.backend ?? "Browser"),
-        );
-      }),
-    );
-    options.hidden = offered.length === 0;
-    if (focused) options.querySelector<HTMLInputElement>(`input[value="${focused}"]`)?.focus();
-    modelsHint.hidden = !s.modelStatesReady || offered.some(isLocalVariantKey);
-  }
-
   function renderBackend(s: AppState): void {
-    const id = sessionModel ?? selected;
+    const id = sessionModel ?? s.liveModel;
     if (id === null) {
       backend.hidden = true;
       return;
@@ -281,9 +245,8 @@ export function createLivePage(deps: LivePageDeps): LivePage {
   }
 
   function render(): void {
+    choose(store.get());
     const s = store.get();
-    choose(s);
-    renderOptions(s);
     renderBackend(s);
     const running = session !== null;
     const finishing = running && view.kind === "running" && view.phase === "finishing";
@@ -306,7 +269,7 @@ export function createLivePage(deps: LivePageDeps): LivePage {
     copyButton.disabled = !transcript.lines.some((l) => l.final);
     clearButton.disabled = !hasText;
     empty.hidden = hasText;
-    const whisper = (sessionModel ?? selected) !== "web-speech";
+    const whisper = (sessionModel ?? s.liveModel) !== "web-speech";
     statsRow.hidden = !whisper || (stats.loadMs === null && stats.decodeMs === null);
     statLoad.dd.textContent = stats.loadMs === null ? "n/a" : stats.loadMs === 0 ? "already loaded" : formatMs(stats.loadMs);
     statDecode.dd.textContent = stats.decodeMs === null ? "n/a" : formatMs(stats.decodeMs);
@@ -381,13 +344,13 @@ export function createLivePage(deps: LivePageDeps): LivePage {
   function start(): void {
     const s = store.get();
     const why = startBlocked(s);
-    if (why !== null || selected === null) {
+    const model = s.liveModel;
+    if (why !== null || model === null) {
       view = { kind: "idle", message: why ?? "No model is available.", error: false };
       lastStatus = "";
       render();
       return;
     }
-    const model = selected;
     idBase += 1_000_000;
     const base = idBase;
     stats = { loadMs: null, decodeMs: null, endToFinalMs: null, rtf: null };

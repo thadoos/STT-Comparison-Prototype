@@ -578,13 +578,15 @@ h2:focus-visible {
     grid-column: 1 / -1;
   }
 
-  .model-select {
+  .queue-page .model-select,
+  .live-page .model-select {
     position: sticky;
     top: 88px;
   }
 
   /* Pinned beside the recorder, so the list is as tall as the viewport allows and then scrolls. */
-  .model-select .mb-panel {
+  .queue-page .model-select .mb-panel,
+  .live-page .model-select .mb-panel {
     max-height: max(220px, calc(100dvh - 120px));
   }
 }
@@ -988,80 +990,13 @@ h2:focus-visible {
   gap: 16px;
 }
 
-.live-options {
+.live-main {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 16px;
+  min-width: 0;
 }
 
-.live-option {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  margin: 0;
-  padding: 0 14px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  color: var(--ink);
-  cursor: pointer;
-  transition:
-    border-color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.live-option:hover:not(.is-unavailable) {
-  border-color: var(--control-border);
-}
-
-.live-option input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--primary);
-}
-
-.live-option input:focus-visible {
-  outline: none;
-}
-
-.live-option:has(input:focus-visible) {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.live-option:has(input:checked) {
-  border-color: var(--primary);
-  box-shadow: inset 0 0 0 1px var(--primary);
-}
-
-.live-option-name {
-  font-size: var(--fs-14);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.live-option-note {
-  justify-self: end;
-  color: var(--muted);
-  font-size: var(--fs-12);
-  text-align: right;
-}
-
-.live-option.is-unavailable {
-  cursor: not-allowed;
-  border-style: dashed;
-  background: transparent;
-  color: var(--muted);
-}
-
-.live-option:has(input:disabled):not(.is-unavailable) {
-  cursor: default;
-}
-
-.live-hint,
 .model-hint {
   display: flex;
   flex-wrap: wrap;
@@ -1070,7 +1005,6 @@ h2:focus-visible {
   margin-top: 10px;
 }
 
-.live-hint p,
 .model-hint p {
   margin: 0;
   font-size: var(--fs-13);
@@ -1208,14 +1142,9 @@ h2:focus-visible {
 
 @media (min-width: 960px) {
   .live-page {
-    grid-template-columns: 340px minmax(0, 1fr);
+    grid-template-columns: 440px minmax(0, 1fr);
     column-gap: 32px;
     align-items: start;
-  }
-
-  .live-controls {
-    position: sticky;
-    top: 88px;
   }
 }
 
@@ -1240,12 +1169,6 @@ h2:focus-visible {
 
   .live-mic .mic {
     grid-row: span 3;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .live-option {
-    transition: none;
   }
 }
 

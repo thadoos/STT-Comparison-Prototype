@@ -19,6 +19,10 @@ export interface SelectModeActions {
   toggle(key: VariantKey): void;
   /** Opens the download view; offered beside variants that are not downloaded. */
   openModels(): void;
+  /** The chosen variants; defaults to the Record page's `settings.selectedModels`. */
+  selectedKeys?(app: AppState): readonly VariantKey[];
+  /** Accessible name of the browser; defaults to the Record page's. */
+  ariaLabel?: string;
 }
 
 /**
@@ -26,15 +30,18 @@ export interface SelectModeActions {
  * backend is unavailable) are dimmed and cannot be chosen, and say why.
  */
 export function createSelectMode(actions: SelectModeActions): ModelBrowserMode {
+  const selectedKeys = actions.selectedKeys ?? ((app: AppState): readonly VariantKey[] => app.settings.selectedModels);
+  const sameKeys = (a: readonly VariantKey[], b: readonly VariantKey[]): boolean =>
+    a.length === b.length && a.every((k, i) => k === b[i]);
   const toggleRow = (key: VariantKey, name: string, status: string, selected: boolean, selectable: boolean, label: string): HTMLElement =>
     pickButton({ key, name, status, selected, selectable, label, onToggle: actions.toggle });
 
   return {
-    ariaLabel: "Models for the next recording",
+    ariaLabel: actions.ariaLabel ?? "Models for the next recording",
     includeWebSpeech: true,
     localRow(ctx: VariantRowContext): HTMLElement {
       const offered = offeredVariants(ctx.app).includes(ctx.key);
-      const selected = ctx.app.settings.selectedModels.includes(ctx.key);
+      const selected = selectedKeys(ctx.app).includes(ctx.key);
       const needsDownload = !ctx.state.cached && ctx.state.downloading === null && !ctx.state.queued && ctx.unavailable === null && ctx.app.modelStatesReady;
       return h(
         "li",
@@ -56,7 +63,7 @@ export function createSelectMode(actions: SelectModeActions): ModelBrowserMode {
     },
     webSpeechRow(app: AppState): HTMLElement {
       const supported = app.webSpeechSupported;
-      const selected = app.settings.selectedModels.includes("web-speech");
+      const selected = selectedKeys(app).includes("web-speech");
       return h(
         "li",
         { class: `mb-variant mb-variant-${supported ? "ready" : "unavailable"}${supported ? "" : " is-dim"}` },
@@ -70,9 +77,9 @@ export function createSelectMode(actions: SelectModeActions): ModelBrowserMode {
         ),
       );
     },
-    badge: (family, app) => selectedCounts(app.settings.selectedModels)[family] ?? 0,
+    badge: (family, app) => selectedCounts(selectedKeys(app))[family] ?? 0,
     changed: (prev, next) =>
-      prev.settings.selectedModels !== next.settings.selectedModels ||
+      !sameKeys(selectedKeys(prev), selectedKeys(next)) ||
       prev.webSpeechSupported !== next.webSpeechSupported ||
       prev.modelStates !== next.modelStates ||
       prev.modelStatesReady !== next.modelStatesReady ||

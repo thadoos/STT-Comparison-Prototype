@@ -87,6 +87,8 @@ export interface AppState {
   queueRunning: boolean;
   /** True from the start of a Live session until it has released the microphone and the engine. */
   liveActive: boolean;
+  /** The model chosen on the Live page (session only; not a setting). */
+  liveModel: VariantKey | null;
   /** Variants the Compare table is limited to (session only); empty shows every variant. */
   compareFilter: VariantKey[];
   /** Read-from-script recording: when on, a recording's reference text is the sentence shown. */

@@ -84,6 +84,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     playingClipId: null,
     queueRunning: false,
     liveActive: false,
+    liveModel: null,
   });
 
   const status = h("p", { class: "status-line", role: "status", "aria-live": "polite" });
