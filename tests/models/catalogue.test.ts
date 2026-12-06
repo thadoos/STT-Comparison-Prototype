@@ -11,7 +11,7 @@ describe("selectDtype", () => {
     expect(selectDtype("whisper-medium.en", "webgpu", true).encoder_model).toBe("fp16");
   });
   it("uses q8 everywhere on wasm", () => {
-    for (const e of CATALOGUE) {
+    for (const e of CATALOGUE.filter((x) => x.engine === "whisper-local")) {
       for (const f of [true, false]) {
         expect(selectDtype(e.id, "wasm", f)).toEqual({ encoder_model: "q8", decoder_model_merged: "q8" });
       }

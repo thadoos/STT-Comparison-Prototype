@@ -1,8 +1,17 @@
 import type { ModelId, LocalBackend } from "../types";
+import { getFamily, type FamilyId, type ModelFamily } from "./families";
 
 export interface CatalogueEntry {
   id: ModelId;
   label: string;
+  /** Local models only: the family that decides dtype, files and generate options. */
+  family?: FamilyId;
+  /** Short name for chips and compact rows, without the family prefix. */
+  shortLabel: string;
+  /** Local models only. Large models use an fp16 or q4 encoder on WebGPU. */
+  size?: "small" | "large";
+  /** The fp32 encoder is stored with a separate `.onnx_data` weights file. */
+  largeData?: boolean;
   engine: "whisper-local" | "web-speech";
   mode: "replay" | "live-only";
   repo?: string;
@@ -19,6 +28,9 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     id: "whisper-tiny.en",
     label: "Whisper tiny.en",
+    family: "whisper",
+    shortLabel: "tiny.en",
+    size: "small",
     engine: "whisper-local",
     mode: "replay",
     repo: "onnx-community/whisper-tiny.en",
@@ -28,6 +40,9 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     id: "whisper-base.en",
     label: "Whisper base.en",
+    family: "whisper",
+    shortLabel: "base.en",
+    size: "small",
     engine: "whisper-local",
     mode: "replay",
     repo: "onnx-community/whisper-base.en",
@@ -37,6 +52,9 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     id: "whisper-small.en",
     label: "Whisper small.en",
+    family: "whisper",
+    shortLabel: "small.en",
+    size: "small",
     engine: "whisper-local",
     mode: "replay",
     repo: "onnx-community/whisper-small.en",
@@ -46,6 +64,9 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     id: "whisper-medium.en",
     label: "Whisper medium.en",
+    family: "whisper",
+    shortLabel: "medium.en",
+    size: "large",
     engine: "whisper-local",
     mode: "replay",
     repo: "Xenova/whisper-medium.en",
@@ -55,6 +76,10 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     id: "whisper-large-v3-turbo",
     label: "Whisper large-v3-turbo",
+    family: "whisper",
+    shortLabel: "large-v3-turbo",
+    size: "large",
+    largeData: true,
     engine: "whisper-local",
     mode: "replay",
     repo: "onnx-community/whisper-large-v3-turbo",
@@ -65,6 +90,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     id: "web-speech",
     label: "Web Speech API",
+    shortLabel: "Web Speech",
     engine: "web-speech",
     mode: "live-only",
     approxSizeMb: null,
@@ -77,41 +103,21 @@ export function getEntry(id: ModelId): CatalogueEntry {
   return entry;
 }
 
-const LARGE_MODELS: readonly ModelId[] = ["whisper-medium.en", "whisper-large-v3-turbo"];
-
-export function selectDtype(id: ModelId, backend: LocalBackend, hasShaderF16: boolean): Record<string, string> {
-  if (backend === "wasm") return { encoder_model: "q8", decoder_model_merged: "q8" };
-  if (LARGE_MODELS.includes(id)) {
-    return { encoder_model: hasShaderF16 ? "fp16" : "q4", decoder_model_merged: "q4" };
-  }
-  return { encoder_model: "fp32", decoder_model_merged: "q4" };
+/** The family and size of a local model; Web Speech has neither. */
+function localSpec(id: ModelId): { entry: CatalogueEntry; family: ModelFamily; size: "small" | "large" } {
+  const entry = getEntry(id);
+  if (!entry.family || !entry.size) throw new Error(`Model has no family: ${id}`);
+  return { entry, family: getFamily(entry.family), size: entry.size };
 }
 
-/** Matches transformers.js DEFAULT_DTYPE_SUFFIX_MAPPING. */
-const DTYPE_SUFFIX: Record<string, string> = {
-  fp32: "",
-  fp16: "_fp16",
-  q4: "_q4",
-  q4f16: "_q4f16",
-  q8: "_quantized",
-};
-
-function suffix(dtype: string): string {
-  const s = DTYPE_SUFFIX[dtype];
-  if (s === undefined) throw new Error(`Unsupported dtype: ${dtype}`);
-  return s;
+export function selectDtype(id: ModelId, backend: LocalBackend, hasShaderF16: boolean): Record<string, string> {
+  const { family, size } = localSpec(id);
+  return family.selectDtype(size, backend, hasShaderF16);
 }
 
 export function requiredFiles(id: ModelId, dtype: Record<string, string>): string[] {
-  const encoder = dtype.encoder_model ?? "fp32";
-  const decoder = dtype.decoder_model_merged ?? "fp32";
-  const files = [
-    `onnx/encoder_model${suffix(encoder)}.onnx`,
-    `onnx/decoder_model_merged${suffix(decoder)}.onnx`,
-  ];
-  if (id === "whisper-large-v3-turbo" && encoder === "fp32") files.push("onnx/encoder_model.onnx_data");
-  files.push("config.json", "generation_config.json", "preprocessor_config.json", "tokenizer.json", "tokenizer_config.json");
-  return files;
+  const { entry, family } = localSpec(id);
+  return family.requiredFiles(dtype, { largeData: entry.largeData === true });
 }
 
 /** Approximate download size in MB of `id` on `backend` (null for Web Speech). */
