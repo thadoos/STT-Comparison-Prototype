@@ -2407,3 +2407,7 @@ tbody th {
 .resources-table th[scope="col"]:first-child {
   text-align: left;
 }
+
+.resources-table th[scope="row"] {
+  text-align: left;
+}

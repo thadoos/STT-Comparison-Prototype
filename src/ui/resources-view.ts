@@ -5,24 +5,29 @@ import { h, setChildren } from "./dom";
 
 const COLUMNS: { label: string; hint: string }[] = [
   { label: "Model", hint: "" },
-  { label: "Runs", hint: "Runs with measurements" },
-  { label: "Peak heap", hint: "Mean of each run's peak JS heap in MB. Excludes WASM and GPU memory." },
-  { label: "Heap growth", hint: "Mean heap at the end minus at the start of a run, MB." },
-  { label: "Worst freeze", hint: "The longest the page was unresponsive in any run, ms." },
-  { label: "Long tasks", hint: "Mean time per run spent in main-thread tasks over 50 ms, ms." },
-  { label: "Slow frames", hint: "Mean number of animation frames over 50 ms per run." },
-  { label: "CPU pressure", hint: "Highest CPU pressure level Chrome reported." },
+  { label: "Runs (count)", hint: "Runs with measurements" },
+  { label: "Peak heap (MB)", hint: "Mean of each run's peak JS heap in MB. Excludes WASM and GPU memory." },
+  { label: "Heap growth (MB)", hint: "Mean heap at the end minus at the start of a run, MB." },
+  { label: "Worst freeze (ms)", hint: "The longest the page was unresponsive in any run, ms." },
+  { label: "Long tasks (ms per run)", hint: "Mean time per run spent in main-thread tasks over 50 ms, ms." },
+  { label: "Slow frames (per run)", hint: "Mean number of animation frames over 50 ms per run." },
+  { label: "CPU pressure (highest)", hint: "Highest CPU pressure level Chrome reported." },
 ];
 
-const num = (n: number | null, digits = 0): string => (n === null ? "n/a" : n.toFixed(digits));
+const num = (n: number | null, digits = 0): string => {
+  if (n === null) return "n/a";
+  const text = n.toFixed(digits);
+  // A value that rounds to zero must not read "-0".
+  return Number(text) === 0 ? (0).toFixed(digits) : text;
+};
 
 function cells(r: ResourceSummaryRow): string[] {
   const lag = r.lagRuns === 0;
   return [
     variantShortLabel(r.variant),
-    r.lagRuns === r.runs ? String(r.runs) : `${r.runs} (${r.lagRuns} with the tab visible)`,
+    r.lagRuns === r.runs ? String(r.runs) : `${r.runs} (${r.lagRuns} with tab visible)`,
     num(r.heapPeakMb),
-    r.heapGrowthMb === null ? "n/a" : `${r.heapGrowthMb > 0 ? "+" : ""}${r.heapGrowthMb.toFixed(0)}`,
+    r.heapGrowthMb === null ? "n/a" : `${Math.round(r.heapGrowthMb) > 0 ? "+" : ""}${num(r.heapGrowthMb)}`,
     lag ? "n/a" : num(r.worstFreezeMs),
     lag ? "n/a" : num(r.meanLongTaskMs),
     lag ? "n/a" : num(r.meanSlowFrames, 1),
