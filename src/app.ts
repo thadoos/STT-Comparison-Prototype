@@ -1,16 +1,25 @@
+import { legacyBackend } from "./device/backends";
 import { detectBackend, getDeviceInfo } from "./device/device-info";
-import { effectiveBackend } from "./device/resolve-backend";
 import { isWebSpeechSupported } from "./engines/web-speech/web-speech-engine";
 import { WhisperEngine } from "./engines/whisper/whisper-engine";
 import { syncWithClip } from "./log/entry";
 import type { DeviceInfo, LogEntry } from "./log/schema";
 import { getEntry } from "./models/catalogue";
+import {
+  BACKEND_LABELS,
+  cleanSelection,
+  latestEntryBackends,
+  migrateClipModels,
+  sortVariants,
+  variantShortLabel,
+  WHISPER_VARIANT_KEYS,
+} from "./models/variant";
 import { unprocessedRuns } from "./queue/pending";
 import { QueueRunner, type RunState } from "./queue/runner";
-import { createStore, runKey, waitUntil, type AppState, type ModelState, type Store } from "./state/store";
+import { createStore, legacyOf, runKey, type AppState, type ModelState, type Store } from "./state/store";
 import * as db from "./store/db";
-import { loadSettings, saveSettings } from "./store/settings";
-import { MODEL_IDS, type Clip, type ModelId, type Settings } from "./types";
+import { legacySelectedModels, loadSettings, saveSettings } from "./store/settings";
+import type { Clip, ModelId, Settings, VariantKey, WhisperVariantKey } from "./types";
 import { createClipActions } from "./ui/clip-actions";
 import { createClipPage } from "./ui/clip-page";
 import { createComparePage } from "./ui/compare-page";
@@ -21,7 +30,7 @@ import { h } from "./ui/dom";
 import { exportBlockedReason, openExport } from "./ui/export-dialog";
 import { createMic } from "./ui/mic";
 import { createModelManager, type ModelManager } from "./ui/model-manager";
-import { createModelSelect } from "./ui/model-select";
+import { createModelSelect, offeredVariants } from "./ui/model-select";
 import { createQueueList } from "./ui/queue-list";
 import { createInfoPanel } from "./ui/panels/info-panel";
 import { createModelsPanel } from "./ui/panels/models-panel";
@@ -32,19 +41,24 @@ import { liveHash, parseRoute, resultsHash } from "./ui/route";
 
 const APP_TITLE = "Speech-to-Text Comparison";
 
-function initialModelStates(): Record<ModelId, ModelState> {
-  const out = {} as Record<ModelId, ModelState>;
-  for (const id of MODEL_IDS) out[id] = { cached: false, bytes: 0, downloading: null };
+function initialModelStates(): Record<WhisperVariantKey, ModelState> {
+  const out = {} as Record<WhisperVariantKey, ModelState>;
+  for (const k of WHISPER_VARIANT_KEYS) out[k] = { cached: false, bytes: 0, downloading: null };
   return out;
+}
+
+function sameKeys(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
 /** Wires the store, engines, queue runner and UI together and mounts the app in `root`. */
 export async function startApp(root: HTMLElement): Promise<void> {
+  // Read before anything saves the settings: bare model ids from settings stored before variants.
+  const legacySelected: ModelId[] = legacySelectedModels();
   const store: Store<AppState> = createStore<AppState>({
     sessionId: crypto.randomUUID(),
     settings: loadSettings(),
     device: null,
-    backend: null,
     backendDetected: null,
     clips: [],
     runs: {},
@@ -53,6 +67,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     level: 0,
     elapsedMs: 0,
     modelStates: initialModelStates(),
+    modelStatesReady: false,
     storage: null,
     webSpeechSupported: isWebSpeechSupported(),
     liveText: "",
@@ -73,7 +88,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     });
   };
 
-  const engine = new WhisperEngine({ backendPreference: store.get().settings.backend });
+  const engine = new WhisperEngine();
   /** Clips deleted in this session; late runner output for them is dropped. */
   const deleted = new Set<string>();
   const device = (): DeviceInfo => {
@@ -96,27 +111,9 @@ export async function startApp(root: HTMLElement): Promise<void> {
     engine,
     sessionId: store.get().sessionId,
     device,
-    backend: () => store.get().backend?.backend ?? "wasm",
     settings: () => store.get().settings,
     isRecording: () => store.get().recording,
-    isCached: (id) => models.isCached(id),
-    confirmDownload: async (id) => {
-      const entry = getEntry(id);
-      // A modal dialog must not open over a recording in progress.
-      if (store.get().recording) {
-        announce(`${entry.label} is not stored on this device. You will be asked to download it when recording stops.`);
-        await waitUntil(store, (s) => !s.recording);
-      }
-      const mb = entry.approxSizeMb?.[store.get().backend?.backend ?? "wasm"];
-      const ok = await confirmDialog(
-        "Download model?",
-        `${entry.label} is not stored on this device. Download it now${mb ? ` (about ${mb} MB)` : ""}? Queued runs wait until the download finishes.`,
-        "Download",
-      );
-      if (ok) await models.ensurePersistence();
-      else announce(`${entry.label} was not downloaded. Its runs are marked as declined.`);
-      return ok;
-    },
+    isCached: (variant) => models.isCached(variant),
     store: {
       getClip: async (id) => (deleted.has(id) ? undefined : db.getClip(id)),
       addEntry,
@@ -135,7 +132,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
 
   runner.on("run", (run) => {
     if (deleted.has(run.clipId)) return;
-    const key = runKey(run.clipId, run.model);
+    const key = runKey(run.clipId, run.variant);
     const current = store.get().runs[key];
     if (run.status === "running" && current?.status === "running") {
       interimRuns.push(key, run);
@@ -146,7 +143,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     store.set((s) => ({ runs: { ...s.runs, [key]: run } }));
     if (run.status === "done" || run.status === "error") {
       const clip = store.get().clips.find((c) => c.id === run.clipId);
-      const label = getEntry(run.model).label;
+      const label = variantShortLabel(run.variant);
       announce(
         run.status === "done"
           ? `Clip ${clip?.index ?? ""}: ${label} finished.`
@@ -162,41 +159,27 @@ export async function startApp(root: HTMLElement): Promise<void> {
   });
 
   function updateSettings(patch: Partial<Settings>): void {
-    const before = store.get().settings;
-    if (patch.backend !== undefined && patch.backend !== before.backend) {
-      const why = models.backendBlockedReason();
-      if (why !== null) {
-        // The control is disabled while blocked; this guards a change that races with a run starting.
-        announce(why);
-        store.set({ settings: { ...before } });
-        return;
-      }
-    }
-    const settings = { ...before, ...patch };
+    const settings = { ...store.get().settings, ...patch };
     saveSettings(settings);
     store.set({ settings });
-    if (settings.backend !== before.backend) applyBackendPreference();
+  }
+
+  function toggleModel(key: VariantKey): void {
+    const selected = store.get().settings.selectedModels;
+    const next = selected.includes(key) ? selected.filter((m) => m !== key) : [...selected, key];
+    updateSettings({ selectedModels: sortVariants(next) });
   }
 
   /**
-   * The store's backend is the effective one (what sizes, dtypes and cache checks are for). A model
-   * loaded on the previous backend is unloaded so the next run reloads on the new one.
+   * Keeps only offered variants selected (downloaded, on an available backend; Web Speech where
+   * supported), once downloads and backends are known. `legacy` adds bare model ids from older
+   * settings on the backend this device used before. The cleaned list is saved.
    */
-  function applyBackendPreference(): void {
-    const { backendDetected, settings } = store.get();
-    engine.setBackendPreference(settings.backend);
-    if (backendDetected) store.set({ backend: effectiveBackend(backendDetected, settings.backend) });
-    announce(`Backend for local models set to ${settings.backend === "auto" ? "automatic" : settings.backend === "wasm" ? "WASM" : "WebGPU"}.`);
-    engine
-      .unload()
-      .catch((err: unknown) => announce(`The loaded model could not be unloaded. ${err instanceof Error ? err.message : String(err)}`))
-      .finally(() => void models.refresh());
-  }
-
-  function toggleModel(id: ModelId): void {
-    const selected = store.get().settings.selectedModels;
-    const next = selected.includes(id) ? selected.filter((m) => m !== id) : [...selected, id];
-    updateSettings({ selectedModels: MODEL_IDS.filter((m) => next.includes(m)) });
+  function cleanSelectedModels(legacy: readonly ModelId[] = []): void {
+    const s = store.get();
+    if (!s.modelStatesReady || s.backendDetected === null) return;
+    const next = cleanSelection(s.settings.selectedModels, legacy, legacyOf(s), offeredVariants(s));
+    if (legacy.length > 0 || !sameKeys(next, s.settings.selectedModels)) updateSettings({ selectedModels: next });
   }
 
   async function saveClip(clip: Clip): Promise<void> {
@@ -208,9 +191,9 @@ export async function startApp(root: HTMLElement): Promise<void> {
   function processPending(): void {
     const s = store.get();
     if (s.recording || s.queueRunning || s.liveActive) return;
-    const pending = unprocessedRuns(s.clips, s.runs, s.entries);
+    const pending = unprocessedRuns(s.clips, s.runs, s.entries, legacyOf(s));
     if (pending.length === 0) return;
-    for (const { clip, models: ids } of pending) runner.enqueue(clip, ids);
+    for (const { clip, variants } of pending) runner.enqueue(clip, variants);
     models.startRunner();
   }
 
@@ -263,7 +246,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
       removeAll: () => void models.removeAll(),
       blockedReason: () => models.blockedReason(),
     }),
-    settings: createSettingsPanel(store, updateSettings, () => models.backendBlockedReason()),
+    settings: createSettingsPanel(store, updateSettings),
     info: createInfoPanel(store),
     summary: createSummaryPanel(store),
   };
@@ -298,7 +281,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     "Process clips",
   );
   const renderProcess = (s: AppState): void => {
-    const n = unprocessedRuns(s.clips, s.runs, s.entries).length;
+    const n = unprocessedRuns(s.clips, s.runs, s.entries, legacyOf(s)).length;
     processButton.textContent = n === 0 ? "Process clips" : `Process ${n} ${n === 1 ? "clip" : "clips"}`;
     processButton.disabled = n === 0 || s.recording || s.queueRunning || s.liveActive;
   };
@@ -313,7 +296,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
       "div",
       { class: "page-intro" },
       compareHeading,
-      h("p", { class: "page-sub" }, "Every clip against every model, for one metric at a time. Select a row to open the clip."),
+      h("p", { class: "page-sub" }, "Every clip against every model and backend, for one metric at a time. Select a row to open the clip."),
     ),
     createComparePage(store),
   );
@@ -341,7 +324,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     h(
       "div",
       { class: "recorder" },
-      createModelSelect(store, toggleModel),
+      createModelSelect(store, toggleModel, () => panels.models.open()),
       createMic(store, () => recording.toggle()),
     ),
     h(
@@ -449,17 +432,22 @@ export async function startApp(root: HTMLElement): Promise<void> {
   // Start-up: device, backend, crash recovery, then restore the earlier session.
   announce("Preparing.");
   const [deviceInfo, backend] = await Promise.all([getDeviceInfo(), detectBackend()]);
-  store.set({
-    device: deviceInfo,
-    backendDetected: backend,
-    backend: effectiveBackend(backend, store.get().settings.backend),
-  });
+  store.set({ device: deviceInfo, backendDetected: backend });
   const recovered = await db.recoverCrash(deviceInfo);
-  const clips = await db.listClips();
+  const stored = await db.listClips();
   // Earlier clips and entries are always restored silently.
-  const restored = clips.length > 0;
+  const restored = stored.length > 0;
+  let clips: Clip[] = stored;
   if (restored) {
-    store.set({ clips, entries: await db.listEntries() });
+    const entries = await db.listEntries();
+    // Clips stored before variants name bare models: show them as the variant they ran on (in memory; saved with the next edit).
+    const backends = latestEntryBackends(entries.map((e) => e.entry));
+    const legacy = legacyBackend(backend);
+    clips = stored.map((c) => {
+      const models = migrateClipModels(c.models, legacy, backends.get(c.id));
+      return sameKeys(models, c.models) ? c : { ...c, models };
+    });
+    store.set({ clips, entries });
   }
   store.set({ micBusy: false });
   if (import.meta.env.DEV) {
@@ -467,10 +455,16 @@ export async function startApp(root: HTMLElement): Promise<void> {
     registerDebugHook(store, saveClip);
   }
   if (recovered && restored) {
-    announce(`A ${getEntry(recovered.model).label} run was interrupted when the page closed. It is logged as a crash.`);
+    const on = recovered.backend === "n/a" ? "" : ` (${BACKEND_LABELS[recovered.backend]})`;
+    announce(`A ${getEntry(recovered.model).label}${on} run was interrupted when the page closed. It is logged as a crash.`);
   } else {
     const n = clips.length;
     announce(restored ? `${n} ${n === 1 ? "clip" : "clips"} restored. Ready to record.` : "Ready to record.");
   }
   await models.refresh();
+  cleanSelectedModels(legacySelected);
+  // A deleted variant drops out of the selection.
+  store.subscribe((s) => {
+    if (s.modelStatesReady) cleanSelectedModels();
+  });
 }

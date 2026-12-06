@@ -1,5 +1,5 @@
 import type { LogEntry } from "../log/schema";
-import type { AppState } from "../state/store";
+import { legacyOf, type AppState } from "../state/store";
 import type { Clip, ClipTags, ClipType, Condition } from "../types";
 import { formatDuration, h, setChildren, uid } from "./dom";
 import { renderRow, rowsForClip, sameRows, type RowContext, type RowData } from "./result-rows";
@@ -134,7 +134,7 @@ export function createClipCard(clip: Clip, actions: ClipActions, getClip: (id: s
     const playing = s.playingClipId === latest.id;
     play.textContent = playing ? "Stop" : "Play";
     play.setAttribute("aria-label", `${playing ? "Stop" : "Play"} clip ${latest.index}`);
-    const next = rowsForClip(latest, s.runs, entries);
+    const next = rowsForClip(latest, s.runs, entries, legacyOf(s));
     if (sameRows(next, rows) && renderedReference === latest.referenceText) return;
     rows = next;
     renderedReference = latest.referenceText;

@@ -1,36 +1,45 @@
 import type { LogEntry } from "../log/schema";
 import { werPunctOf } from "../metrics/accuracy";
 import { getEntry } from "../models/catalogue";
+import { BACKEND_LABELS, entryVariantKey, variantOf, variantParts, variantShortLabel, VARIANT_KEYS } from "../models/variant";
 import type { RunState } from "../queue/runner";
 import { runKey } from "../state/store";
-import { MODEL_IDS, type Clip, type ModelId } from "../types";
+import type { Clip, VariantKey, WhisperBackend } from "../types";
 import { formatMs, formatPercent, h } from "./dom";
-import { shortLabel } from "./model-select";
 
 export interface RowData {
-  model: ModelId;
+  /** The run target: a Whisper model on one backend, or Web Speech. */
+  variant: VariantKey;
   run: RunState | undefined;
   entry: LogEntry | undefined;
 }
 
 const ACTIVE: readonly RunState["status"][] = ["queued", "loading", "running"];
 
-/** One row per model the clip was recorded with or has run on, in catalogue order. */
-export function rowsForClip(clip: Clip, runs: Record<string, RunState>, entries: LogEntry[]): RowData[] {
-  const latest = new Map<ModelId, LogEntry>();
-  for (const e of entries) if (!e.run.warmup) latest.set(e.model, e);
-  const models = new Set<ModelId>(clip.models);
-  for (const m of latest.keys()) models.add(m);
-  for (const m of MODEL_IDS) if (runs[runKey(clip.id, m)]) models.add(m);
-  return MODEL_IDS.filter((m) => models.has(m)).map((model) => ({
-    model,
-    run: runs[runKey(clip.id, model)],
-    entry: latest.get(model),
+/**
+ * One row per variant the clip was recorded with or has run on, in display order. `legacy`
+ * assigns older Whisper entries that name no backend (see `entryVariantKey`).
+ */
+export function rowsForClip(
+  clip: Clip,
+  runs: Record<string, RunState>,
+  entries: LogEntry[],
+  legacy: WhisperBackend,
+): RowData[] {
+  const latest = new Map<VariantKey, LogEntry>();
+  for (const e of entries) if (!e.run.warmup) latest.set(entryVariantKey(e, legacy), e);
+  const variants = new Set<VariantKey>(clip.models);
+  for (const v of latest.keys()) variants.add(v);
+  for (const v of VARIANT_KEYS) if (runs[runKey(clip.id, v)]) variants.add(v);
+  return VARIANT_KEYS.filter((v) => variants.has(v)).map((variant) => ({
+    variant,
+    run: runs[runKey(clip.id, variant)],
+    entry: latest.get(variant),
   }));
 }
 
 export function sameRows(a: RowData[], b: RowData[]): boolean {
-  return a.length === b.length && a.every((r, i) => r.model === b[i]?.model && r.run === b[i]?.run && r.entry === b[i]?.entry);
+  return a.length === b.length && a.every((r, i) => r.variant === b[i]?.variant && r.run === b[i]?.run && r.entry === b[i]?.entry);
 }
 
 const ERROR_TEXT: Record<NonNullable<LogEntry["error"]>["kind"], string> = {
@@ -42,13 +51,12 @@ const ERROR_TEXT: Record<NonNullable<LogEntry["error"]>["kind"], string> = {
 };
 
 function backendText(row: RowData): string {
-  const e = row.entry;
-  if (row.model === "web-speech") {
-    const p = e?.backendDetail.processing;
+  const v = variantOf(row.variant);
+  if (v.backend === null) {
+    const p = row.entry?.backendDetail.processing;
     return p === "on-device" ? "On-device" : p === "cloud" ? "Cloud" : "Live";
   }
-  if (!e || e.backend === "n/a") return "";
-  return e.backend === "webgpu" ? "WebGPU" : "WASM";
+  return BACKEND_LABELS[v.backend];
 }
 
 interface View {
@@ -67,7 +75,7 @@ interface Metric {
 
 function view(row: RowData): View {
   const { run, entry } = row;
-  const live = row.model === "web-speech";
+  const live = row.variant === "web-speech";
   if (run && ACTIVE.includes(run.status)) {
     if (run.status === "queued") return { status: "Queued", tone: "neutral", transcript: "", interim: false, metrics: [], detail: null };
     if (run.status === "loading") {
@@ -136,7 +144,7 @@ export function chipStatus(row: RowData): { text: string; tone: View["tone"] } {
     if (run.status === "loading") return { text: `Loading${pct}`, tone: "busy" };
     return { text: `Running${pct}`, tone: "busy" };
   }
-  if (!entry) return { text: row.model === "web-speech" ? "No result" : "Waiting", tone: "neutral" };
+  if (!entry) return { text: row.variant === "web-speech" ? "No result" : "Waiting", tone: "neutral" };
   if (entry.error) return { text: "Error", tone: "error" };
   return entry.output.suspectEmpty ? { text: "Empty", tone: "warn" } : { text: "Done", tone: "ok" };
 }
@@ -151,7 +159,7 @@ function actionsFor(row: RowData, ctx: RowContext): HTMLElement | null {
   const entry = row.entry;
   if (!entry || entry.error || entry.finalText.trim() === "") return null;
   const text = entry.finalText;
-  const label = shortLabel(row.model);
+  const label = variantShortLabel(row.variant);
   const isReference = ctx.clip.referenceText.trim() === text.trim();
   const useButton = h(
     "button",
@@ -183,14 +191,14 @@ function actionsFor(row: RowData, ctx: RowContext): HTMLElement | null {
 
 export function renderRow(row: RowData, ctx: RowContext): HTMLElement {
   const v = view(row);
-  const label = getEntry(row.model).label;
+  const label = getEntry(variantOf(row.variant).model).label;
   return h(
     "li",
     { class: "result-row" },
     h(
       "div",
       { class: "result-model" },
-      h("span", { class: "result-label", title: label }, shortLabel(row.model)),
+      h("span", { class: "result-label", title: label }, variantParts(row.variant).name),
       h("span", { class: "result-backend" }, backendText(row)),
     ),
     h(

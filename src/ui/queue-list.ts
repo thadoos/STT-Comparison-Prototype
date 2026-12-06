@@ -1,8 +1,8 @@
-import type { AppState, Store } from "../state/store";
+import { variantParts } from "../models/variant";
+import { legacyOf, type AppState, type Store } from "../state/store";
 import type { Clip } from "../types";
 import type { LogEntry } from "../log/schema";
 import { formatDuration, h, setChildren } from "./dom";
-import { shortLabel } from "./model-select";
 import { clipHash } from "./route";
 import { chipStatus, rowsForClip, sameRows, type RowData } from "./result-rows";
 
@@ -112,17 +112,23 @@ export function createQueueList(store: Store<AppState>, actions: QueueActions): 
       const playing = s.playingClipId === clip.id;
       row.play.textContent = playing ? "Stop" : "Play";
       row.play.setAttribute("aria-label", `${playing ? "Stop" : "Play"} clip ${clip.index}`);
-      const data = rowsForClip(clip, s.runs, byClip.get(clip.id) ?? []);
+      const data = rowsForClip(clip, s.runs, byClip.get(clip.id) ?? [], legacyOf(s));
       if (!sameRows(data, row.rows)) {
         row.rows = data;
         setChildren(
           row.chips,
           data.map((r) => {
             const st = chipStatus(r);
+            const parts = variantParts(r.variant);
             return h(
               "li",
               { class: `queue-chip status-${st.tone}` },
-              h("span", { class: "queue-chip-label" }, shortLabel(r.model)),
+              h(
+                "span",
+                { class: "queue-chip-label" },
+                parts.name,
+                parts.backend ? h("span", { class: "variant-tag" }, parts.backend) : null,
+              ),
               h("span", { class: "queue-chip-state" }, st.text),
             );
           }),

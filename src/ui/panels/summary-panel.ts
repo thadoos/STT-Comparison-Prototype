@@ -1,7 +1,8 @@
 import { summarise, type ModelSummary } from "../../metrics/summary";
 import { getEntry } from "../../models/catalogue";
-import type { AppState, Store } from "../../state/store";
-import { MODEL_IDS, type Condition } from "../../types";
+import { BACKEND_LABELS } from "../../models/variant";
+import { legacyOf, type AppState, type Store } from "../../state/store";
+import type { Condition } from "../../types";
 import { CONDITION_LABELS } from "../clip-list";
 import { createPanel, type Panel } from "../dialog";
 import { formatMs, formatPercent, h, setChildren, uid } from "../dom";
@@ -26,11 +27,7 @@ function table(caption: string, head: string[], rows: string[][]): HTMLElement {
 
 const dash = (s: string): string => (s === "" ? "None" : s);
 
-function byCatalogueOrder(a: ModelSummary, b: ModelSummary): number {
-  return MODEL_IDS.indexOf(a.model) - MODEL_IDS.indexOf(b.model);
-}
-
-/** Per-model medians (spec section 12). Warm-up and concurrent-recording runs are excluded. */
+/** Medians per model and backend (spec section 12). Warm-up and concurrent-recording runs are excluded. */
 export function createSummaryPanel(store: Store<AppState>): Panel {
   let unsubscribe: (() => void) | null = null;
   const panel = createPanel("Summary", {
@@ -71,10 +68,11 @@ export function createSummaryPanel(store: Store<AppState>): Panel {
     if (prevEntries === s.entries) return;
     prevEntries = s.entries;
     const condition = (filter.value || undefined) as Condition | undefined;
-    const summaries = summarise(
+    const summaries: ModelSummary[] = summarise(
       s.entries.map((e) => e.entry),
+      legacyOf(s),
       condition,
-    ).sort(byCatalogueOrder);
+    );
     const local = summaries.filter((m) => m.model !== "web-speech");
     const live = summaries.find((m) => m.model === "web-speech");
     const parts: HTMLElement[] = [];
@@ -83,9 +81,10 @@ export function createSummaryPanel(store: Store<AppState>): Panel {
       parts.push(
         table(
           "Local models",
-          ["Model", "Runs", "Median WER", "Median WER with punctuation", "Median processing", "Median real-time factor", "Failure rate"],
+          ["Model", "Backend", "Runs", "Median WER", "Median WER with punctuation", "Median processing", "Median real-time factor", "Failure rate"],
           local.map((m) => [
             getEntry(m.model).label,
+            m.backend ? BACKEND_LABELS[m.backend] : "",
             String(m.runs),
             dash(formatPercent(m.medianWer, 1)),
             dash(formatPercent(m.medianWerPunct, 1)),

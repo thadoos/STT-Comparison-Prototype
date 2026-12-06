@@ -1,20 +1,22 @@
-import { CATALOGUE } from "../../models/catalogue";
+import { backendUnavailableReason } from "../../device/backends";
+import { approxSizeMb, CATALOGUE } from "../../models/catalogue";
+import { BACKEND_LABELS, variantKey } from "../../models/variant";
 import type { AppState, Store } from "../../state/store";
-import type { ModelId } from "../../types";
+import { WHISPER_BACKENDS, type WhisperModelId, type WhisperVariantKey } from "../../types";
 import { createPanel, type Panel } from "../dialog";
 import { formatBytes, h, setChildren } from "../dom";
 
 export interface ModelsPanelActions {
-  download(id: ModelId): void;
-  remove(id: ModelId): void;
+  download(variant: WhisperVariantKey): void;
+  remove(variant: WhisperVariantKey): void;
   removeAll(): void;
   /** Why downloads and deletes are unavailable right now, or null if they are available. */
   blockedReason(): string | null;
 }
 
-const LOCAL = CATALOGUE.filter((e) => e.mode === "replay");
+const LOCAL = CATALOGUE.filter((e) => e.engine === "whisper-local");
 
-/** Model manager (spec section 10). */
+/** Model manager (spec section 10): each Whisper model has a WebGPU and a WASM variant, downloaded separately. */
 export function createModelsPanel(store: Store<AppState>, actions: ModelsPanelActions): Panel {
   let unsubscribe: (() => void) | null = null;
   const panel = createPanel("Models", {
@@ -41,7 +43,7 @@ export function createModelsPanel(store: Store<AppState>, actions: ModelsPanelAc
     h(
       "p",
       null,
-      "Models are stored in this browser. Each site address (for example localhost, a tunnel or Netlify) has its own copy.",
+      "Models are stored in this browser. Each site address (for example localhost, a tunnel or Netlify) has its own copy. WebGPU and WASM use different model files, so each backend is downloaded and deleted on its own; only downloaded ones can be chosen on the Record and Live pages.",
     ),
     reason,
     list,
@@ -58,7 +60,7 @@ export function createModelsPanel(store: Store<AppState>, actions: ModelsPanelAc
       prev &&
       prev.modelStates === s.modelStates &&
       prev.storage === s.storage &&
-      prev.backend === s.backend &&
+      prev.backendDetected === s.backendDetected &&
       prev.device === s.device &&
       prevWhy === why
     ) {
@@ -71,51 +73,73 @@ export function createModelsPanel(store: Store<AppState>, actions: ModelsPanelAc
     reason.textContent = why ?? "";
     deleteAll.disabled = blocked;
     const focusedKey = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.key : undefined;
-    const backend = s.backend?.backend ?? "wasm";
+    const f16 = s.backendDetected?.hasShaderF16 ?? false;
+    const variantRow = (entry: (typeof LOCAL)[number], backend: (typeof WHISPER_BACKENDS)[number]): HTMLElement => {
+      const key = variantKey(entry.id as WhisperModelId, backend);
+      const st = s.modelStates[key];
+      const unavailable = backendUnavailableReason(s.backendDetected, backend);
+      const name = BACKEND_LABELS[backend];
+      const mb = approxSizeMb(entry.id, backend, f16);
+      let state: string;
+      if (st.downloading !== null) state = `Downloading ${Math.round(st.downloading * 100)}%`;
+      else if (st.cached) state = `Downloaded, ${formatBytes(st.bytes)}`;
+      else if (!s.modelStatesReady) state = "Checking";
+      else state = `Not downloaded${mb ? `, about ${mb} MB` : ""}`;
+      const progress =
+        st.downloading !== null
+          ? h("progress", { max: 1, value: st.downloading, "aria-label": `${entry.label} ${name} download progress` })
+          : null;
+      const button = (action: string, label: string, disabled: boolean, onclick: () => void, danger = false) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: `button button-small${danger ? " button-danger" : ""}`,
+            "data-key": `${action}:${key}`,
+            "aria-label": `${label} ${entry.label} for ${name}`,
+            "aria-describedby": blocked ? reasonId : null,
+            disabled: blocked || disabled,
+            onclick,
+          },
+          label,
+        );
+      return h(
+        "li",
+        { class: `model-variant${unavailable && !st.cached ? " is-unavailable" : ""}` },
+        h(
+          "div",
+          { class: "model-info" },
+          h("span", { class: "model-variant-name" }, name),
+          h("span", { class: "muted" }, state),
+          unavailable ? h("span", { class: "muted" }, `${unavailable}.`) : null,
+          progress,
+        ),
+        h(
+          "div",
+          { class: "model-actions" },
+          button(
+            "download",
+            "Download",
+            unavailable !== null || !s.modelStatesReady || st.cached || st.downloading !== null,
+            () => actions.download(key),
+          ),
+          button("delete", "Delete", !st.cached || st.downloading !== null, () => actions.remove(key), true),
+        ),
+      );
+    };
     list.replaceChildren(
-      ...LOCAL.map((entry) => {
-        const st = s.modelStates[entry.id];
-        const approx = entry.approxSizeMb ? `about ${entry.approxSizeMb[backend]} MB` : "";
-        let state: string;
-        if (st.downloading !== null) state = `Downloading ${Math.round(st.downloading * 100)}%`;
-        else if (st.cached) state = `Downloaded, ${formatBytes(st.bytes)}`;
-        else state = `Not downloaded, ${approx}`;
-        const progress =
-          st.downloading !== null
-            ? h("progress", { max: 1, value: st.downloading, "aria-label": `${entry.label} download progress` })
-            : null;
-        const button = (key: string, label: string, disabled: boolean, onclick: () => void, danger = false) =>
-          h(
-            "button",
-            {
-              type: "button",
-              class: `button${danger ? " button-danger" : ""}`,
-              "data-key": `${key}:${entry.id}`,
-              "aria-label": `${label} ${entry.label}`,
-              "aria-describedby": blocked ? reasonId : null,
-              disabled: blocked || disabled,
-              onclick,
-            },
-            label,
-          );
-        return h(
+      ...LOCAL.map((entry) =>
+        h(
           "li",
           { class: "model-item" },
+          h("h3", { class: "model-name" }, entry.label),
           h(
-            "div",
-            { class: "model-info" },
-            h("span", { class: "model-name" }, entry.label),
-            h("span", { class: "muted" }, state),
-            progress,
+            "ul",
+            { class: "model-variants", "aria-label": `${entry.label} backends` },
+            ...WHISPER_BACKENDS.map((b) => variantRow(entry, b)),
           ),
-          h(
-            "div",
-            { class: "model-actions" },
-            button("download", "Download", st.cached || st.downloading !== null, () => actions.download(entry.id)),
-            button("delete", "Delete", !st.cached || st.downloading !== null, () => actions.remove(entry.id), true),
-          ),
-        );
-      }),
+        ),
+      ),
     );
     const persisted = s.device?.storagePersisted
       ? "Storage is persistent."

@@ -1,14 +1,15 @@
 import type { WhisperEngine } from "../engines/whisper/whisper-engine";
 import { WebSpeechLive, WhisperLive, type LiveCallbacks, type LivePhase, type LiveSession, type LiveStats } from "../live/session";
 import { LiveTranscript } from "../live/transcript";
-import { CATALOGUE, getEntry, selectDtype } from "../models/catalogue";
+import { getEntry, selectDtype } from "../models/catalogue";
+import { BACKEND_LABELS, isWhisperVariantKey, modelOf, variantParts, whisperVariantOf } from "../models/variant";
 import type { AppState, Store } from "../state/store";
-import type { ModelId } from "../types";
+import type { VariantKey } from "../types";
 import { copyToClipboard } from "./clip-actions";
 import { formatMs, h, uid } from "./dom";
 import { levelToUnit } from "./mic";
 import type { ModelManager } from "./model-manager";
-import { shortLabel } from "./model-select";
+import { offeredVariants } from "./model-select";
 
 export interface LivePageDeps {
   store: Store<AppState>;
@@ -24,7 +25,6 @@ export interface LivePage {
   leave(): void;
 }
 
-const LOCAL = CATALOGUE.filter((e) => e.mode === "replay").map((e) => e.id);
 const SVG_NS = "http://www.w3.org/2000/svg";
 /** Distance from the bottom within which the transcript keeps following new lines. */
 const STICK_PX = 24;
@@ -60,10 +60,10 @@ function dtypeText(dtype: Record<string, string>): string {
 export function createLivePage(deps: LivePageDeps): LivePage {
   const { store, engine, models } = deps;
   const transcript = new LiveTranscript();
-  let selected: ModelId | null = null;
+  let selected: VariantKey | null = null;
   let session: LiveSession | null = null;
-  /** The model of the running session. */
-  let sessionModel: ModelId | null = null;
+  /** The variant of the running session. */
+  let sessionModel: VariantKey | null = null;
   /** Line ids of each session are offset so they never collide with earlier sessions. */
   let idBase = 0;
   let view: View = { kind: "idle", message: "Ready. Select Start and talk.", error: false };
@@ -76,7 +76,7 @@ export function createLivePage(deps: LivePageDeps): LivePage {
   const modelsHint = h(
     "div",
     { class: "live-hint" },
-    h("p", { class: "muted" }, "To use a model that is not downloaded, download it in Models first."),
+    h("p", { class: "muted" }, "No local models are downloaded. Download one in Models to try it live."),
     h("button", { type: "button", class: "button button-small", onclick: () => deps.openModels() }, "Open Models"),
   );
   const reasonId = uid("live-reason");
@@ -171,17 +171,13 @@ export function createLivePage(deps: LivePageDeps): LivePage {
   );
 
   // ---------- Model availability ----------
-  function available(s: AppState, id: ModelId): boolean {
-    if (id === "web-speech") return s.webSpeechSupported;
-    return s.modelStates[id].cached && s.modelStates[id].downloading === null;
-  }
-
+  /** Keeps the choice while it is still offered; otherwise the loaded variant, the first downloaded one, or Web Speech. */
   function choose(s: AppState): void {
     if (session) return;
-    if (selected && available(s, selected)) return;
-    const loaded = engine.loadedModel;
-    const cached = LOCAL.filter((id) => available(s, id));
-    selected = loaded && cached.includes(loaded) ? loaded : (cached[0] ?? (s.webSpeechSupported ? "web-speech" : null));
+    const offered = offeredVariants(s);
+    if (selected && offered.includes(selected)) return;
+    const loaded = engine.loadedVariant;
+    selected = loaded && offered.includes(loaded) ? loaded : (offered[0] ?? null);
   }
 
   /** Why Start is unavailable, or null. */
@@ -189,7 +185,7 @@ export function createLivePage(deps: LivePageDeps): LivePage {
     if (s.recording) return "Stop the recording on the Record page first.";
     if (s.queueRunning) return "Live is unavailable while the queue is processing clips.";
     if (s.micBusy) return "Please wait.";
-    if (selected === null) return "No model is available. Download a Whisper model in Models.";
+    if (selected === null) return "No model is available. Download a model in Models.";
     if (selected !== "web-speech") {
       const why = models.blockedReason();
       if (why) return why;
@@ -200,29 +196,22 @@ export function createLivePage(deps: LivePageDeps): LivePage {
   // ---------- Rendering ----------
   let renderedOptions = "";
   function renderOptions(s: AppState): void {
-    const ids: ModelId[] = [...LOCAL, "web-speech"];
-    const items = ids.map((id) => {
-      let note: string;
-      if (id === "web-speech") note = s.webSpeechSupported ? "Browser" : "Not supported";
-      else if (s.modelStates[id].downloading !== null) note = `Downloading ${Math.round((s.modelStates[id].downloading ?? 0) * 100)}%`;
-      else if (s.modelStates[id].cached) note = "Downloaded";
-      else note = "Not downloaded";
-      return { id, note, ok: available(s, id) };
-    });
-    const key = JSON.stringify([items, selected, session !== null]);
+    const offered = offeredVariants(s);
+    const key = JSON.stringify([offered, selected, session !== null, s.modelStatesReady]);
     if (key === renderedOptions) return;
     renderedOptions = key;
     const focused = document.activeElement instanceof HTMLInputElement && options.contains(document.activeElement)
       ? document.activeElement.value
       : null;
     options.replaceChildren(
-      ...items.map(({ id, note, ok }) => {
+      ...offered.map((id) => {
+        const parts = variantParts(id);
         const input = h("input", {
           type: "radio",
           name: "live-model",
           value: id,
           checked: selected === id,
-          disabled: !ok || session !== null,
+          disabled: session !== null,
           onchange: () => {
             selected = id;
             render();
@@ -230,15 +219,16 @@ export function createLivePage(deps: LivePageDeps): LivePage {
         });
         return h(
           "label",
-          { class: `live-option${ok ? "" : " is-unavailable"}` },
+          { class: "live-option" },
           input,
-          h("span", { class: "live-option-name" }, shortLabel(id)),
-          h("span", { class: "live-option-note" }, note),
+          h("span", { class: "live-option-name" }, parts.name),
+          h("span", { class: "live-option-note" }, parts.backend ?? "Browser"),
         );
       }),
     );
+    options.hidden = offered.length === 0;
     if (focused) options.querySelector<HTMLInputElement>(`input[value="${focused}"]`)?.focus();
-    modelsHint.hidden = LOCAL.every((id) => s.modelStates[id].cached);
+    modelsHint.hidden = !s.modelStatesReady || offered.some(isWhisperVariantKey);
   }
 
   function renderBackend(s: AppState): void {
@@ -254,20 +244,18 @@ export function createLivePage(deps: LivePageDeps): LivePage {
       return;
     }
     backend.title = "";
-    // Once loaded, the engine's own backend and dtype; before, the ones it will choose.
-    if (engine.loadedModel === id && engine.backend && engine.dtype) {
-      backend.textContent = `${engine.backend === "webgpu" ? "WebGPU" : "WASM"}, ${dtypeText(engine.dtype)}`;
-    } else if (s.backend) {
-      const b = s.backend;
-      backend.textContent = `${b.backend === "webgpu" ? "WebGPU" : "WASM"}, ${dtypeText(selectDtype(id, b.backend, b.hasShaderF16))}`;
-    } else {
-      backend.textContent = "Checking backend";
-    }
+    // Once loaded, the engine's own dtype; before, the one it will choose for this variant.
+    const v = whisperVariantOf(id);
+    const dtype =
+      engine.loadedVariant === id && engine.dtype
+        ? engine.dtype
+        : selectDtype(v.model, v.backend, s.backendDetected?.hasShaderF16 ?? false);
+    backend.textContent = `${BACKEND_LABELS[v.backend]}, ${dtypeText(dtype)}`;
   }
 
   function phaseText(phase: LivePhase, progress: number | null): string {
     const id = sessionModel;
-    const label = id ? getEntry(id).label : "the model";
+    const label = id ? getEntry(modelOf(id)).label : "the model";
     switch (phase) {
       case "loading":
         if (id === "web-speech") return "Starting Web Speech.";
@@ -451,9 +439,9 @@ export function createLivePage(deps: LivePageDeps): LivePage {
         : new WhisperLive(
             {
               engine,
-              modelId: model,
+              variant: whisperVariantOf(model),
               capture: s.settings.capture,
-              isCached: (id) => models.isCached(id),
+              isCached: (v) => models.isCached(v),
               timeoutMs: (durationMs) => {
                 const st = store.get().settings;
                 return Math.max(st.timeoutMinMs, st.timeoutMultiplier * durationMs);

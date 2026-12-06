@@ -4,7 +4,7 @@ import { WebSpeechEngine, type WebSpeechResult } from "../engines/web-speech/web
 import { buildEntry } from "../log/entry";
 import type { DeviceInfo, LogEntry } from "../log/schema";
 import { runKey, type AppState, type Store } from "../state/store";
-import { DEFAULT_TAGS, type AppliedCapture, type AudioStats, type Clip, type ClipTags, type ModelId } from "../types";
+import { DEFAULT_TAGS, type AppliedCapture, type AudioStats, type Clip, type ClipTags, type VariantKey } from "../types";
 
 export interface RecordingDeps {
   store: Store<AppState>;
@@ -20,7 +20,7 @@ export interface NewClipInput {
   pcm16k: Float32Array;
   stats: AudioStats;
   capture: AppliedCapture;
-  models: ModelId[];
+  models: VariantKey[];
   referenceText?: string;
   /** Defaults to `DEFAULT_TAGS`. */
   tags?: ClipTags;
@@ -69,7 +69,7 @@ export function createRecordingController(deps: RecordingDeps): { toggle(): void
   const { store, announce } = deps;
   let recorder: Recorder | null = null;
   let live: LiveSession | null = null;
-  let models: ModelId[] = [];
+  let models: VariantKey[] = [];
   let startedAtIso = "";
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -149,7 +149,7 @@ export function createRecordingController(deps: RecordingDeps): { toggle(): void
     const key = runKey(clip.id, "web-speech");
     if (session) {
       store.set((st) => ({
-        runs: { ...st.runs, [key]: { clipId: clip.id, model: "web-speech", status: "running", interimText: st.liveText } },
+        runs: { ...st.runs, [key]: { clipId: clip.id, variant: "web-speech", status: "running", interimText: st.liveText } },
       }));
     }
     try {
@@ -184,7 +184,7 @@ export function createRecordingController(deps: RecordingDeps): { toggle(): void
       liveText: st.recording ? st.liveText : "",
       runs: {
         ...st.runs,
-        [key]: { clipId: clip.id, model: "web-speech", status: entry.error ? "error" : "done", interimText: "", entry },
+        [key]: { clipId: clip.id, variant: "web-speech", status: entry.error ? "error" : "done", interimText: "", entry },
       },
     }));
   }

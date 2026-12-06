@@ -1,12 +1,13 @@
 import type { LogEntry } from "../log/schema";
 import { formatMetric, metricTone, type MatrixCell, type MatrixMetric, type MatrixTotals } from "../metrics/matrix";
-import type { ModelId } from "../types";
+import { BACKEND_LABELS, variantOf } from "../models/variant";
+import type { VariantKey } from "../types";
 
 /**
- * Models with the lowest mean (ties allowed). Empty unless at least two models have a mean,
+ * Variants with the lowest mean (ties allowed). Empty unless at least two models have a mean,
  * since a "best" of one is not a comparison. Only for metrics where lower is better.
  */
-export function bestModels(models: ModelId[], totals: Partial<Record<ModelId, MatrixTotals>>): ModelId[] {
+export function bestModels(models: VariantKey[], totals: Partial<Record<VariantKey, MatrixTotals>>): VariantKey[] {
   const means = models.flatMap((m) => {
     const mean = totals[m]?.mean;
     return mean === null || mean === undefined ? [] : [{ model: m, mean }];
@@ -31,17 +32,18 @@ export function cellView(metric: MatrixMetric, cell: MatrixCell | undefined, wai
   return { text: formatMetric(metric, cell.value), tone: metricTone(metric, cell.value), kind: "value" };
 }
 
-/** Distinct backend labels (e.g. "WebGPU", "WASM", "Cloud") reported by a model's entries, in order of first use. */
-export function backendLabels(model: ModelId, entries: LogEntry[]): string[] {
+/**
+ * The column sub-label of a variant: its backend ("WebGPU", "WASM") for Whisper, and for Web Speech
+ * the distinct processing labels ("Cloud", "On-device") its entries report, in order of first use.
+ */
+export function backendLabels(variant: VariantKey, entries: LogEntry[]): string[] {
+  const v = variantOf(variant);
+  if (v.backend !== null) return [BACKEND_LABELS[v.backend]];
   const out: string[] = [];
   for (const e of entries) {
-    if (e.model !== model) continue;
-    let label = "";
-    if (model === "web-speech") {
-      const p = e.backendDetail.processing;
-      label = p === "cloud" ? "Cloud" : p === "on-device" ? "On-device" : "";
-    } else if (e.backend === "webgpu") label = "WebGPU";
-    else if (e.backend === "wasm") label = "WASM";
+    if (e.model !== "web-speech") continue;
+    const p = e.backendDetail.processing;
+    const label = p === "cloud" ? "Cloud" : p === "on-device" ? "On-device" : "";
     if (label && !out.includes(label)) out.push(label);
   }
   return out;

@@ -2,6 +2,7 @@ import { resampleTo16k } from "../audio/resample";
 import { computeStats } from "../audio/stats";
 import { decodeWav } from "../audio/wav";
 import type { AppState, Store } from "../state/store";
+import { isWhisperVariantKey } from "../models/variant";
 import { DEFAULT_TAGS, type Clip } from "../types";
 import { buildClip } from "../ui/recording";
 
@@ -28,7 +29,7 @@ export function registerDebugHook(store: Store<AppState>, saveClip: (clip: Clip)
       stats: computeStats(pcm16k, 16000),
       capture: { echoCancellation: null, noiseSuppression: null, autoGainControl: null, sampleRate: 16000, nativeSampleRate: 16000 },
       // Web Speech needs a live microphone, so debug clips have no entry for it.
-      models: store.get().settings.selectedModels.filter((m) => m !== "web-speech"),
+      models: store.get().settings.selectedModels.filter(isWhisperVariantKey),
       referenceText,
       // Marks debug clips so they can be told apart from recordings.
       tags: { ...DEFAULT_TAGS, note: "debug" },

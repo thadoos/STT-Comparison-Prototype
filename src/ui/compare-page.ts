@@ -1,6 +1,7 @@
 import { buildMatrix, formatMetric, type MatrixMetric } from "../metrics/matrix";
 import { getEntry } from "../models/catalogue";
-import type { AppState, Store } from "../state/store";
+import { isWhisperVariantKey, modelOf } from "../models/variant";
+import { legacyOf, type AppState, type Store } from "../state/store";
 import { formatDuration, h, setChildren, uid } from "./dom";
 import { CONDITION_LABELS, TYPE_LABELS } from "./clip-list";
 import { backendLabels, bestModels, cellView, totalsText } from "./compare-logic";
@@ -102,7 +103,7 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
     for (const [id, input] of radios) input.checked = id === chosenMetric;
     const metric = chosenMetric;
     const label = METRICS.find((m) => m.id === metric)?.label ?? "";
-    const matrix = buildMatrix(s.clips, s.entries, metric);
+    const matrix = buildMatrix(s.clips, s.entries, metric, legacyOf(s));
     const hasData = matrix.rows.some((r) => Object.keys(r.cells).length > 0);
     emptyNoClips.hidden = s.clips.length > 0;
     emptyNotProcessed.hidden = s.clips.length === 0 || hasData;
@@ -113,8 +114,8 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
     wrap.hidden = !hasData;
     if (!hasData) return;
 
-    caption.textContent = `${label} for each clip and model. The best model has the lowest mean.`;
-    const best = bestModels(matrix.models, matrix.totals);
+    caption.textContent = `${label} for each clip and model on each backend. The best has the lowest mean.`;
+    const best = bestModels(matrix.variants, matrix.totals);
     const allEntries = s.entries.map((x) => x.entry);
 
     setChildren(
@@ -123,15 +124,15 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
         "tr",
         null,
         h("th", { scope: "col", class: "col-clip" }, "Clip"),
-        matrix.models.map((model) => {
-          const totals = matrix.totals[model];
-          const backends = backendLabels(model, allEntries).join(" / ");
-          const isBest = best.includes(model);
+        matrix.variants.map((variant) => {
+          const totals = matrix.totals[variant];
+          const backends = backendLabels(variant, allEntries).join(" / ");
+          const isBest = best.includes(variant);
           const text = totals ? totalsText(metric, totals) : null;
           return h(
             "th",
             { scope: "col", class: `col-model${isBest ? " is-best" : ""}` },
-            h("span", { class: "model-head-name" }, getEntry(model).label),
+            h("span", { class: "model-head-name" }, getEntry(modelOf(variant)).label),
             backends ? h("span", { class: "model-head-sub" }, backends) : null,
             totals
               ? h(
@@ -187,9 +188,9 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
               h("span", { class: "tag" }, CONDITION_LABELS[clip.tags.condition]),
             ),
           ),
-          matrix.models.map((model) => {
-            const waiting = getEntry(model).mode === "replay" && clip.models.includes(model);
-            const v = cellView(metric, row.cells[model], waiting);
+          matrix.variants.map((variant) => {
+            const waiting = isWhisperVariantKey(variant) && clip.models.includes(variant);
+            const v = cellView(metric, row.cells[variant], waiting);
             return h(
               "td",
               { class: `cell cell-${v.tone} cell-${v.kind}` },

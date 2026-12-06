@@ -1,7 +1,5 @@
-import { wasmThreads } from "../../device/device-info";
-import { describeDetection, resolveBackend } from "../../device/resolve-backend";
 import type { AppState, Store } from "../../state/store";
-import type { BackendPreference, CaptureSettings, ConstraintChoice, Settings } from "../../types";
+import type { CaptureSettings, ConstraintChoice, Settings } from "../../types";
 import { createPanel, type Panel } from "../dialog";
 import { h, setChildren, uid } from "../dom";
 
@@ -13,9 +11,6 @@ const CAPTURE_LABELS: Record<keyof CaptureSettings, string> = {
 
 const CHOICE_LABELS: Record<ConstraintChoice, string> = { default: "Browser default", on: "On", off: "Off" };
 
-const BACKEND_LABELS: Record<BackendPreference, string> = { auto: "Auto (recommended)", webgpu: "WebGPU", wasm: "WASM" };
-const BACKEND_NOTE =
-  "WASM and WebGPU download different model files, so a model may need downloading again after you switch. Changing this unloads the loaded model.";
 
 function labelled(label: string, control: HTMLElement, hint?: string): HTMLElement {
   const id = uid("setting");
@@ -29,8 +24,6 @@ function labelled(label: string, control: HTMLElement, hint?: string): HTMLEleme
 export function createSettingsPanel(
   store: Store<AppState>,
   update: (patch: Partial<Settings>) => void,
-  /** Why the backend cannot change right now, or null. */
-  backendBlockedReason: () => string | null,
 ): Panel {
   const panel = createPanel("Settings", { onOpen: () => render(store.get().settings) });
 
@@ -46,23 +39,6 @@ export function createSettingsPanel(
     });
     capture[key] = sel;
   }
-
-  const backend = h(
-    "select",
-    null,
-    ...(Object.keys(BACKEND_LABELS) as BackendPreference[]).map((b) => h("option", { value: b }, BACKEND_LABELS[b])),
-  );
-  backend.addEventListener("change", () => update({ backend: backend.value as BackendPreference }));
-  const backendId = uid("setting");
-  backend.id = backendId;
-  const detectionHint = h("span", { class: "muted field-hint", id: `${backendId}-detected` });
-  const unavailableHint = h("span", { class: "field-hint", id: `${backendId}-unavailable`, role: "alert" });
-  const noteHint = h("span", { class: "muted field-hint", id: `${backendId}-note` }, BACKEND_NOTE);
-  const blockedHint = h("span", { class: "muted field-hint", id: `${backendId}-blocked` });
-  backend.setAttribute(
-    "aria-describedby",
-    [detectionHint, unavailableHint, noteHint, blockedHint].map((el) => el.id).join(" "),
-  );
 
   const unload = h("input", { type: "checkbox" });
   unload.addEventListener("change", () => update({ unloadAfterBatch: unload.checked }));
@@ -104,14 +80,9 @@ export function createSettingsPanel(
       null,
       h("legend", null, "Local models"),
       h(
-        "div",
-        { class: "field" },
-        h("label", { for: backendId }, "Backend for local models"),
-        backend,
-        detectionHint,
-        unavailableHint,
-        noteHint,
-        blockedHint,
+        "p",
+        { class: "muted" },
+        "Each model is downloaded and chosen per backend (WebGPU or WASM) in Models; the Info panel shows which backends this device offers.",
       ),
       h("div", { class: "field field-check" }, unload, h("label", { for: unloadId }, "Unload the model after each batch")),
       labelled("Minimum timeout (seconds)", timeoutMin),
@@ -135,26 +106,7 @@ export function createSettingsPanel(
     timeoutMin.value = String(s.timeoutMinMs / 1000);
     multiplier.value = String(s.timeoutMultiplier);
     lang.value = s.webSpeechLang;
-    renderBackend(store.get());
   }
-
-  /** Also runs on every store change, so the select follows recording, queue and Live state. */
-  function renderBackend(s: AppState): void {
-    backend.value = s.settings.backend;
-    const detected = s.backendDetected;
-    detectionHint.textContent = detected
-      ? describeDetection(detected, wasmThreads(), globalThis.crossOriginIsolated === true)
-      : "Detecting WebGPU support.";
-    const resolved = detected ? resolveBackend(detected, s.settings.backend) : null;
-    unavailableHint.textContent =
-      resolved && !resolved.ok ? `${resolved.message}. Local models cannot run until you choose another backend.` : "";
-    unavailableHint.hidden = unavailableHint.textContent === "";
-    const blocked = backendBlockedReason();
-    backend.disabled = blocked !== null;
-    blockedHint.textContent = blocked ?? "";
-    blockedHint.hidden = blocked === null;
-  }
-  store.subscribe(renderBackend);
 
   return panel;
 }

@@ -1,5 +1,5 @@
 import { wasmThreads } from "../../device/device-info";
-import { describeBackend } from "../../device/resolve-backend";
+import { describeAvailableBackends } from "../../device/backends";
 import { NORMALISER_VERSION } from "../../metrics/normalise";
 import type { AppState, Store } from "../../state/store";
 import { APP_VERSION, TRANSFORMERS_VERSION } from "../../version";
@@ -16,15 +16,14 @@ export function createInfoPanel(store: Store<AppState>): Panel {
 
   function render(s: AppState): void {
     const d = s.device;
-    const b = s.backend;
+    const b = s.backendDetected;
     const isolated = globalThis.crossOriginIsolated === true;
     const rows: [string, string][] = [
       ["Session", s.sessionId],
-      ["Backend for local models", describeBackend(b, s.backendDetected, s.settings.backend)],
-      ["Reason", b?.reason ?? ""],
+      ["Available backends", describeAvailableBackends(b)],
       ["GPU adapter", d?.gpuAdapter ?? "Not available"],
       ["16-bit float shaders", b ? yesNo(b.hasShaderF16) : ""],
-      ["WASM threads", b?.backend === "webgpu" ? `${wasmThreads()} (not used on WebGPU)` : String(wasmThreads())],
+      ["WASM threads", `${wasmThreads()} (used by WASM models only)`],
       ["Cross-origin isolated", yesNo(isolated)],
       ["Web Speech API", s.webSpeechSupported ? "Supported" : "Not supported"],
       ["Platform", d?.platform ?? ""],
