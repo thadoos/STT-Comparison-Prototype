@@ -29,6 +29,7 @@ Record and Live share the same model selector. Record selects several models to 
   - Whisper: tiny.en, base.en, small.en, medium.en, large-v3-turbo
   - Distil-Whisper: small.en, large-v3.5
   - Moonshine: tiny, base (clips over 30 seconds are rejected)
+- **Parakeet TDT 0.6B v3** (NVIDIA, 25 European languages), run directly on [ONNX Runtime Web](https://onnxruntime.ai/) in its own web worker, using the ONNX export [istupakov/parakeet-tdt-0.6b-v3-onnx](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) (CC-BY-4.0). WebGPU uses the fp32 encoder (about 2.5 GB download) and WebAssembly the int8 encoder (about 670 MB). Clips over 30 seconds are rejected.
 - **Backends:** WebGPU and WebAssembly. A model on one backend is a separate variant with its own files, downloaded and deleted separately. WebGPU never falls back to WebAssembly, and WebGPU downloads are offered only when WebGPU is detected.
 - **Web Speech API:** live only, so it cannot replay saved clips. Whether it ran in the cloud or on the device is logged where the browser reports it.
 
