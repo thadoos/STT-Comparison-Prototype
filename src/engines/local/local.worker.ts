@@ -14,18 +14,15 @@ import { getFamily } from "../../models/families";
 import ortWasmMjsUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url";
 import ortWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
 import {
-  OOM_PATTERN,
+  classifyError,
   type DisposeRequest,
   type LoadRequest,
   type MainToWorker,
   type TranscribeRequest,
-  type WorkerErrorKind,
   type WorkerToMain,
 } from "./protocol";
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
-
-const UNSUPPORTED_PATTERN = /WebGPU|WebAssembly|not supported/i;
 
 let pipe: AutomaticSpeechRecognitionPipeline | null = null;
 let streamerKind: "whisper" | "text" = "whisper";
@@ -37,13 +34,6 @@ if (env.backends.onnx.wasm) {
 
 function post(msg: WorkerToMain, transfer: Transferable[] = []): void {
   ctx.postMessage(msg, transfer);
-}
-
-function classify(err: unknown): { kind: WorkerErrorKind; message: string } {
-  const message = err instanceof Error ? err.message : String(err);
-  if (OOM_PATTERN.test(message)) return { kind: "oom", message };
-  if (UNSUPPORTED_PATTERN.test(message)) return { kind: "unsupported", message };
-  return { kind: "other", message };
 }
 
 async function disposePipe(): Promise<void> {
@@ -104,7 +94,7 @@ async function handle(msg: MainToWorker): Promise<void> {
     else if (msg.type === "transcribe") await transcribe(msg);
     else await dispose(msg);
   } catch (err) {
-    post({ type: "error", reqId: msg.reqId, ...classify(err) });
+    post({ type: "error", reqId: msg.reqId, ...classifyError(err) });
   }
 }
 
