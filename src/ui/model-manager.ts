@@ -1,7 +1,7 @@
 import { backendUnavailableReason } from "../device/backends";
 import { requestPersistence, storageEstimate } from "../device/device-info";
 import type { LocalEngine } from "../engines/local/local-engine";
-import { approxSizeMb, filesToDelete, getEntry, selectDtype } from "../models/catalogue";
+import { filesToDelete, getEntry, selectDtype } from "../models/catalogue";
 import { cachedState, deleteAllModels, deleteFiles } from "../models/cache";
 import { BACKEND_LABELS, variantKey, LOCAL_VARIANT_KEYS, localVariantOf } from "../models/variant";
 import type { QueueRunner } from "../queue/runner";
@@ -27,9 +27,17 @@ export interface ModelManager {
   ensurePersistence(): Promise<void>;
   /** Starts the runner, or defers it until a panel download or deletion, or a Live session, finishes. */
   startRunner(): void;
-  /** Why downloads and deletions are unavailable right now (recording, queue, Live, another download or deletion), or null. */
+  /** Why deletions are unavailable right now (recording, queue, Live, a download or another deletion), or null. */
   blockedReason(): string | null;
+  /** Why a download cannot be queued right now (recording, queue, Live, a deletion), or null. Other downloads do not block it. */
+  downloadBlockedReason(): string | null;
+  /**
+   * Queues a download; it starts at once when nothing is downloading and otherwise waits its turn.
+   * Resolves when this variant's turn ends (downloaded, failed or removed from the queue).
+   */
   download(variant: LocalVariantKey): Promise<void>;
+  /** Removes a queued (not yet started) download from the queue. */
+  unqueue(variant: LocalVariantKey): void;
   remove(variant: LocalVariantKey): Promise<void>;
   removeAll(): Promise<void>;
 }
@@ -69,6 +77,14 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
   const { store, engine, announce } = deps;
   /** Why model actions and the runner are held: a panel download or deletion in progress. */
   let lock: string | null = null;
+  /** True while the held lock belongs to the download queue, which still accepts more downloads. */
+  let lockIsDownload = false;
+  interface QueueItem {
+    variant: LocalVariantKey;
+    done(): void;
+  }
+  const queue: QueueItem[] = [];
+  let draining = false;
   let startWhenFree = false;
   let persistenceRequested = false;
 
@@ -93,6 +109,18 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
     store.set((s) => ({ modelStates: { ...s.modelStates, [variant]: { ...s.modelStates[variant], downloading: value } } }));
   }
 
+  function setQueued(variant: LocalVariantKey, value: boolean): void {
+    store.set((s) => ({ modelStates: { ...s.modelStates, [variant]: { ...s.modelStates[variant], queued: value } } }));
+  }
+
+  /** Recording, the queue runner or Live: none of them may overlap a model download or deletion. */
+  function busyReason(): string | null {
+    if (store.get().recording) return "Models cannot be downloaded or deleted while recording.";
+    if (deps.runner().isRunning) return "Models cannot be downloaded or deleted while the queue is running.";
+    if (store.get().liveActive) return "Models cannot be downloaded or deleted while Live is running.";
+    return null;
+  }
+
   /**
    * Runs a panel download or deletion while holding the lock, so the runner cannot start
    * meanwhile; a deferred start runs once the lock is released.
@@ -115,6 +143,61 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
   async function unloadIf(match: (variant: LocalVariantKey) => boolean): Promise<void> {
     const loaded = engine.loadedVariant;
     if (loaded !== null && match(loaded)) await engine.unload();
+  }
+
+  /** Downloads one variant (the lock is already held) and reports the outcome. */
+  async function runDownload(variant: LocalVariantKey): Promise<void> {
+    const v = localVariantOf(variant);
+    const label = variantTitle(variant);
+    setDownloading(variant, 0);
+    announce(`Downloading ${label}.`);
+    try {
+      await manager.ensurePersistence();
+      let last = 0;
+      await engine.load(v, (loaded, total) => {
+        const p = total > 0 ? Math.min(1, loaded / total) : 0;
+        if (p - last < PROGRESS_STEP && p < 1) return;
+        last = p;
+        setDownloading(variant, p);
+      });
+      await engine.unload();
+      announce(`${label} downloaded.`);
+    } catch (err) {
+      announce(`${label} could not be downloaded. ${errorText(err)}`);
+    } finally {
+      setDownloading(variant, null);
+    }
+  }
+
+  /**
+   * Works through the download queue one variant at a time, holding the lock so the runner cannot
+   * start and deletions wait. A failed download does not stop the queue. A deferred runner start
+   * runs once the queue is empty.
+   */
+  async function drain(): Promise<void> {
+    draining = true;
+    lockIsDownload = true;
+    try {
+      for (let item = queue.shift(); item; item = queue.shift()) {
+        setQueued(item.variant, false);
+        lock = `${variantTitle(item.variant)} is downloading.`;
+        try {
+          await runDownload(item.variant);
+          await manager.refresh();
+        } finally {
+          item.done();
+        }
+      }
+    } finally {
+      draining = false;
+      lockIsDownload = false;
+      lock = null;
+      try {
+        await manager.refresh();
+      } finally {
+        startIfFree();
+      }
+    }
   }
 
   const manager: ModelManager = {
@@ -151,49 +234,38 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
     },
 
     blockedReason() {
-      if (store.get().recording) return "Models cannot be downloaded or deleted while recording.";
-      if (deps.runner().isRunning) return "Models cannot be downloaded or deleted while the queue is running.";
-      if (store.get().liveActive) return "Models cannot be downloaded or deleted while Live is running.";
-      return lock;
+      return busyReason() ?? lock;
     },
 
-    async download(variant) {
-      if (manager.blockedReason() !== null) return;
-      const v = localVariantOf(variant);
+    downloadBlockedReason() {
+      return busyReason() ?? (lockIsDownload ? null : lock);
+    },
+
+    download(variant) {
+      const st = store.get().modelStates[variant];
+      if (st.cached || st.downloading !== null || st.queued) return Promise.resolve();
+      if (manager.downloadBlockedReason() !== null) return Promise.resolve();
       const label = variantTitle(variant);
-      const unavailable = backendUnavailableReason(store.get().backendDetected, v.backend);
+      const unavailable = backendUnavailableReason(store.get().backendDetected, localVariantOf(variant).backend);
       if (unavailable !== null) {
         announce(`${label} cannot be downloaded. ${unavailable}.`);
-        return;
+        return Promise.resolve();
       }
-      const mb = approxSizeMb(v.model, v.backend, hasShaderF16());
-      const ok = await confirmDialog(
-        "Download model?",
-        `Download ${label} to this device${mb ? ` (about ${mb} MB)` : ""}? WebGPU and WASM use different model files, so each is downloaded separately.`,
-        "Download",
-      );
-      // The queue may have started while the dialog was open.
-      if (!ok || manager.blockedReason() !== null) return;
-      await withLock(`${label} is downloading.`, async () => {
-        setDownloading(variant, 0);
-        announce(`Downloading ${label}.`);
-        try {
-          await manager.ensurePersistence();
-          let last = 0;
-          await engine.load(v, (loaded, total) => {
-            const p = total > 0 ? Math.min(1, loaded / total) : 0;
-            if (p - last < PROGRESS_STEP && p < 1) return;
-            last = p;
-            setDownloading(variant, p);
-          });
-          await engine.unload();
-          announce(`${label} downloaded.`);
-        } catch (err) {
-          announce(`${label} could not be downloaded. ${errorText(err)}`);
-        } finally {
-          setDownloading(variant, null);
-        }
+      return new Promise<void>((resolve) => {
+        queue.push({ variant, done: resolve });
+        setQueued(variant, true);
+        if (draining) announce(`${label} queued.`);
+        else void drain();
       });
+    },
+
+    unqueue(variant) {
+      const at = queue.findIndex((q) => q.variant === variant);
+      if (at < 0) return;
+      const [item] = queue.splice(at, 1);
+      setQueued(variant, false);
+      announce(`${variantTitle(variant)} removed from the queue.`);
+      item?.done();
     },
 
     async remove(variant) {

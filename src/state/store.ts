@@ -53,6 +53,8 @@ export interface ModelState {
   bytes: number;
   /** Download progress 0..1 while downloading from the models panel; otherwise null. */
   downloading: number | null;
+  /** Waiting in the download queue behind another download. */
+  queued: boolean;
 }
 
 export interface AppState {
