@@ -19,16 +19,41 @@ export interface ClipActionDeps {
 
 const EDIT_DEBOUNCE_MS = 400;
 
+/** Writes to the clipboard, falling back to a hidden textarea where the async API is missing or refused. */
+async function copyToClipboard(text: string): Promise<void> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch {
+    // Fall through to the legacy path.
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.append(area);
+  try {
+    area.select();
+    area.setSelectionRange(0, text.length);
+    if (!document.execCommand("copy")) throw new Error("Copy command failed");
+  } finally {
+    area.remove();
+  }
+}
+
 /** Play, edit, re-run and delete for clip cards. */
 export function createClipActions(deps: ClipActionDeps): {
   actions: ClipActions;
   stopPlayback(): void;
-  setFallbackFocus(el: HTMLElement): void;
+  setFallbackFocus(focus: () => void): void;
 } {
   const { store, runner, announce, deleted } = deps;
   const audio = new Audio();
   let url: string | null = null;
-  let fallbackFocus: HTMLElement | null = null;
+  let fallbackFocus: (() => void) | null = null;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   function stopPlayback(): void {
@@ -117,6 +142,20 @@ export function createClipActions(deps: ClipActionDeps): {
     setReference(clip, text) {
       debounce(`${clip.id}:reference`, () => void applyChange(clip.id, { referenceText: text }));
     },
+    useAsReference(clip, text) {
+      const key = `${clip.id}:reference`;
+      const t = timers.get(key);
+      if (t !== undefined) clearTimeout(t);
+      timers.delete(key);
+      void applyChange(clip.id, { referenceText: text });
+      announce(`Clip ${clip.index} reference text set.`);
+    },
+    copyText(text) {
+      copyToClipboard(text).then(
+        () => announce("Copied."),
+        () => announce("Could not copy the text."),
+      );
+    },
     setTags(clip, tags: ClipTags) {
       // One debounce for all tags: the note is typed, and selects batch with it harmlessly.
       debounce(`${clip.id}:tags`, () => void applyChange(clip.id, { tags }));
@@ -151,15 +190,15 @@ export function createClipActions(deps: ClipActionDeps): {
         runs: Object.fromEntries(Object.entries(s.runs).filter(([k]) => !k.startsWith(prefix))),
       }));
       announce(`Clip ${clip.index} deleted.`);
-      fallbackFocus?.focus();
+      fallbackFocus?.();
     },
   };
 
   return {
     actions,
     stopPlayback,
-    setFallbackFocus(el) {
-      fallbackFocus = el;
+    setFallbackFocus(focus) {
+      fallbackFocus = focus;
     },
   };
 }

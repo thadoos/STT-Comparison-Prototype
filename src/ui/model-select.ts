@@ -1,16 +1,16 @@
 import { CATALOGUE } from "../models/catalogue";
 import type { AppState, Store } from "../state/store";
 import type { ModelId } from "../types";
-import { h } from "./dom";
+import { formatBytes, h } from "./dom";
 
 export function shortLabel(id: ModelId): string {
   if (id === "web-speech") return "Web Speech";
   return id.replace(/^whisper-/, "");
 }
 
-/** Toggle chips for the models applied to the next recording. */
+/** Toggle rows (chips on phones) for the models applied to the next recording. */
 export function createModelSelect(store: Store<AppState>, onToggle: (id: ModelId) => void): HTMLElement {
-  const list = h("div", { class: "chips", role: "group", "aria-labelledby": "model-select-label" });
+  const list = h("div", { class: "model-toggles", role: "group", "aria-labelledby": "model-select-label" });
   const root = h(
     "section",
     { class: "model-select" },
@@ -24,7 +24,8 @@ export function createModelSelect(store: Store<AppState>, onToggle: (id: ModelId
       prev &&
       prev.settings.selectedModels === s.settings.selectedModels &&
       prev.webSpeechSupported === s.webSpeechSupported &&
-      prev.modelStates === s.modelStates
+      prev.modelStates === s.modelStates &&
+      prev.backend === s.backend
     ) {
       return;
     }
@@ -41,18 +42,22 @@ export function createModelSelect(store: Store<AppState>, onToggle: (id: ModelId
             : s.modelStates[entry.id].cached
               ? "Downloaded"
               : "Not downloaded";
+        const st = s.modelStates[entry.id];
+        const approx = entry.approxSizeMb?.[s.backend?.backend ?? "wasm"];
+        const size = unsupported || entry.mode === "live-only" ? null : st.cached && st.bytes > 0 ? formatBytes(st.bytes) : approx ? `${approx} MB` : null;
         const chip = h(
           "button",
           {
             type: "button",
-            class: "chip",
+            class: `model-toggle${st.cached || entry.mode === "live-only" ? " is-ready" : ""}`,
             "aria-pressed": String(selected),
             disabled: unsupported,
             "data-model": entry.id,
             onclick: () => onToggle(entry.id),
           },
-          h("span", { class: "chip-label" }, shortLabel(entry.id)),
-          h("span", { class: "chip-note" }, note),
+          h("span", { class: "model-toggle-check", "aria-hidden": "true" }),
+          h("span", { class: "model-toggle-name" }, shortLabel(entry.id)),
+          h("span", { class: "model-toggle-note" }, note, size ? h("span", { class: "model-toggle-size" }, `, ${size}`) : null),
         );
         return chip;
       }),

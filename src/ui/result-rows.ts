@@ -55,8 +55,13 @@ interface View {
   tone: "neutral" | "busy" | "ok" | "warn" | "error";
   transcript: string;
   interim: boolean;
-  metrics: string[];
+  metrics: Metric[];
   detail: string | null;
+}
+
+interface Metric {
+  label: string;
+  value: string;
 }
 
 function view(row: RowData): View {
@@ -84,7 +89,7 @@ function view(row: RowData): View {
       transcript: "",
       interim: false,
       metrics: [],
-      detail: live ? null : "Use Re-run to queue this clip.",
+      detail: live ? null : "Waiting. Press Process clips to run it.",
     };
   }
   if (entry.error) {
@@ -98,14 +103,14 @@ function view(row: RowData): View {
     };
   }
   const t = entry.timings;
-  const metrics: string[] = [];
+  const metrics: Metric[] = [];
+  if (entry.accuracy.wer !== null) metrics.push({ label: "WER", value: formatPercent(entry.accuracy.wer) });
   if (live) {
-    if (t.firstTextMs !== null) metrics.push(`First text ${formatMs(t.firstTextMs)}`);
-    if (t.processingMs !== null) metrics.push(`Finalised ${formatMs(t.processingMs)} after stop`);
+    if (t.firstTextMs !== null) metrics.push({ label: "First text", value: formatMs(t.firstTextMs) });
+    if (t.processingMs !== null) metrics.push({ label: "Final after stop", value: formatMs(t.processingMs) });
   } else if (t.processingMs !== null) {
-    metrics.push(formatMs(t.processingMs));
+    metrics.push({ label: "Processing", value: formatMs(t.processingMs) });
   }
-  if (entry.accuracy.wer !== null) metrics.push(`WER ${formatPercent(entry.accuracy.wer)}`);
   const suspect = entry.output.suspectEmpty;
   return {
     status: suspect ? "Empty output" : "Done",
@@ -117,7 +122,61 @@ function view(row: RowData): View {
   };
 }
 
-export function renderRow(row: RowData): HTMLElement {
+/** Short status text and tone for a compact queue chip: waiting, loading, running, done or error. */
+export function chipStatus(row: RowData): { text: string; tone: View["tone"] } {
+  const { run, entry } = row;
+  if (run && ACTIVE.includes(run.status)) {
+    const pct = run.progress !== undefined && run.progress > 0 ? ` ${Math.round(run.progress * 100)}%` : "";
+    if (run.status === "queued") return { text: "Waiting", tone: "neutral" };
+    if (run.status === "loading") return { text: `Loading${pct}`, tone: "busy" };
+    return { text: `Running${pct}`, tone: "busy" };
+  }
+  if (!entry) return { text: row.model === "web-speech" ? "No result" : "Waiting", tone: "neutral" };
+  if (entry.error) return { text: "Error", tone: "error" };
+  return entry.output.suspectEmpty ? { text: "Empty", tone: "warn" } : { text: "Done", tone: "ok" };
+}
+
+export interface RowContext {
+  clip: Clip;
+  onUseAsReference(text: string): void;
+  onCopy(text: string): void;
+}
+
+function actionsFor(row: RowData, ctx: RowContext): HTMLElement | null {
+  const entry = row.entry;
+  if (!entry || entry.error || entry.finalText.trim() === "") return null;
+  const text = entry.finalText;
+  const label = shortLabel(row.model);
+  const isReference = ctx.clip.referenceText.trim() === text.trim();
+  const useButton = h(
+    "button",
+    {
+      type: "button",
+      class: `button button-small button-quiet${isReference ? " is-reference" : ""}`,
+      "aria-label": `${isReference ? "Is reference" : "Use as reference"}: ${label} result for clip ${ctx.clip.index}`,
+      onclick: () => ctx.onUseAsReference(text),
+    },
+    isReference ? "Is reference" : "Use as reference",
+  );
+  useButton.disabled = isReference;
+  return h(
+    "div",
+    { class: "result-actions" },
+    useButton,
+    h(
+      "button",
+      {
+        type: "button",
+        class: "button button-small button-quiet",
+        "aria-label": `Copy ${label} result for clip ${ctx.clip.index}`,
+        onclick: () => ctx.onCopy(text),
+      },
+      "Copy",
+    ),
+  );
+}
+
+export function renderRow(row: RowData, ctx: RowContext): HTMLElement {
   const v = view(row);
   const label = getEntry(row.model).label;
   return h(
@@ -138,8 +197,15 @@ export function renderRow(row: RowData): HTMLElement {
       "div",
       { class: "result-meta" },
       h("span", { class: `status status-${v.tone}` }, v.status),
-      ...v.metrics.map((m) => h("span", { class: "metric" }, m)),
+      v.metrics.length > 0
+        ? h(
+            "dl",
+            { class: "result-metrics" },
+            ...v.metrics.map((m) => h("div", { class: "metric" }, h("dt", null, m.label), h("dd", null, m.value))),
+          )
+        : null,
       v.detail ? h("span", { class: "result-detail" }, v.detail) : null,
     ),
+    actionsFor(row, ctx),
   );
 }

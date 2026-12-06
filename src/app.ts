@@ -4,25 +4,31 @@ import { WhisperEngine } from "./engines/whisper/whisper-engine";
 import { syncWithClip } from "./log/entry";
 import type { DeviceInfo, LogEntry } from "./log/schema";
 import { getEntry } from "./models/catalogue";
+import { unprocessedRuns } from "./queue/pending";
 import { QueueRunner, type RunState } from "./queue/runner";
 import { createStore, runKey, waitUntil, type AppState, type ModelState, type Store } from "./state/store";
 import * as db from "./store/db";
 import { loadSettings, saveSettings } from "./store/settings";
 import { MODEL_IDS, type Clip, type ModelId, type Settings } from "./types";
 import { createClipActions } from "./ui/clip-actions";
-import { createClipList } from "./ui/clip-list";
+import { createClipPage } from "./ui/clip-page";
+import { createComparePage } from "./ui/compare-page";
 import { createFrameBatcher } from "./ui/frame-batch";
-import { choiceDialog, confirmDialog } from "./ui/dialog";
+import { confirmDialog } from "./ui/dialog";
 import { h } from "./ui/dom";
 import { exportBlockedReason, openExport } from "./ui/export-dialog";
 import { createMic } from "./ui/mic";
 import { createModelManager, type ModelManager } from "./ui/model-manager";
 import { createModelSelect } from "./ui/model-select";
+import { createQueueList } from "./ui/queue-list";
 import { createInfoPanel } from "./ui/panels/info-panel";
 import { createModelsPanel } from "./ui/panels/models-panel";
 import { createSettingsPanel } from "./ui/panels/settings-panel";
 import { createSummaryPanel } from "./ui/panels/summary-panel";
 import { createRecordingController } from "./ui/recording";
+import { parseRoute, resultsHash } from "./ui/route";
+
+const APP_TITLE = "Speech-to-Text Comparison";
 
 function initialModelStates(): Record<ModelId, ModelState> {
   const out = {} as Record<ModelId, ModelState>;
@@ -166,7 +172,15 @@ export async function startApp(root: HTMLElement): Promise<void> {
   async function saveClip(clip: Clip): Promise<void> {
     await db.putClip(clip);
     store.set((s) => ({ clips: [...s.clips, clip] }));
-    runner.enqueue(clip, clip.models);
+  }
+
+  /** Queues every replay run that has not happened yet, then starts the runner. */
+  function processPending(): void {
+    const s = store.get();
+    if (s.recording || s.queueRunning) return;
+    const pending = unprocessedRuns(s.clips, s.runs, s.entries);
+    if (pending.length === 0) return;
+    for (const { clip, models: ids } of pending) runner.enqueue(clip, ids);
     models.startRunner();
   }
 
@@ -223,9 +237,18 @@ export async function startApp(root: HTMLElement): Promise<void> {
     info: createInfoPanel(store),
     summary: createSummaryPanel(store),
   };
+  const compareButton = h("a", { class: "button", href: resultsHash() }, "Compare clips");
+  const recordNavLink = h("a", { class: "tab", href: "#/" }, "Record");
+  const compareNavLink = h("a", { class: "tab", href: resultsHash() }, "Compare");
   const navButton = (label: string, onclick: () => void) =>
-    h("button", { type: "button", class: "button button-quiet", onclick }, label);
-  const clipsHeading = h("h2", { id: "clips-heading", tabindex: -1 }, "Clips");
+    h("button", { type: "button", class: "button button-text", onclick }, label);
+  const clipsCount = h("span", { class: "count" });
+  const clipsHeading = h("h2", { id: "clips-heading", tabindex: -1 }, "Clips ", clipsCount);
+  const renderCount = (s: AppState): void => {
+    clipsCount.textContent = String(s.clips.length);
+  };
+  store.subscribe(renderCount);
+  renderCount(store.get());
   const exportButton = navButton("Export", () => void openExport(store, announce));
   const exportHint = h("p", { id: "export-hint", class: "muted header-hint", hidden: true });
   const renderExport = (s: AppState): void => {
@@ -238,14 +261,92 @@ export async function startApp(root: HTMLElement): Promise<void> {
   };
   store.subscribe(renderExport);
   renderExport(store.get());
+  const processButton = h(
+    "button",
+    { type: "button", class: "button button-primary", onclick: () => processPending() },
+    "Process clips",
+  );
+  const renderProcess = (s: AppState): void => {
+    const n = unprocessedRuns(s.clips, s.runs, s.entries).length;
+    processButton.textContent = n === 0 ? "Process clips" : `Process ${n} ${n === 1 ? "clip" : "clips"}`;
+    processButton.disabled = n === 0 || s.recording || s.queueRunning;
+  };
+  store.subscribe(renderProcess);
+  renderProcess(store.get());
+  const compareHeading = h("h2", { id: "compare-heading", class: "page-title", tabindex: -1 }, "Compare");
+  // The pages are created once and stay mounted, so they keep updating while hidden.
+  const comparePage = h(
+    "section",
+    { class: "compare-section", "aria-labelledby": "compare-heading", hidden: true },
+    h(
+      "div",
+      { class: "page-intro" },
+      compareHeading,
+      h("p", { class: "page-sub" }, "Every clip against every model, for one metric at a time. Select a row to open the clip."),
+    ),
+    createComparePage(store),
+  );
+  const clipPage = createClipPage(store, {
+    ...clipActions.actions,
+    remove: async (clip) => {
+      await clipActions.actions.remove(clip);
+      // Only leave the page when the delete went through (it can be cancelled).
+      if (!store.get().clips.some((c) => c.id === clip.id) && parseRoute(location.hash).page === "clip") {
+        location.hash = resultsHash();
+      }
+    },
+  });
+  clipPage.element.hidden = true;
+  const queuePage = h(
+    "div",
+    { class: "queue-page" },
+    h(
+      "div",
+      { class: "page-intro" },
+      h("h2", { class: "page-title" }, "Record"),
+      h("p", { class: "page-sub" }, "Pick the models, record a clip, then process the queue to compare what each one heard."),
+    ),
+    h(
+      "div",
+      { class: "recorder" },
+      createModelSelect(store, toggleModel),
+      createMic(store, () => recording.toggle()),
+    ),
+    h(
+      "section",
+      { class: "clips", "aria-labelledby": "clips-heading" },
+      h(
+        "div",
+        { class: "clips-header" },
+        clipsHeading,
+        h(
+          "div",
+          { class: "clips-header-actions" },
+          processButton,
+          compareButton,
+          h("button", { type: "button", class: "button button-text button-text-danger", onclick: () => void clearEverything() }, "Clear all"),
+        ),
+      ),
+      createQueueList(store, {
+        play: (clip) => clipActions.actions.play(clip),
+        remove: (clip) => clipActions.actions.remove(clip),
+      }),
+    ),
+  );
   root.replaceChildren(
     h(
       "header",
       { class: "app-header" },
-      h("h1", null, "Speech-to-Text Comparison"),
+      h(
+        "h1",
+        { class: "wordmark", "aria-label": APP_TITLE },
+        h("span", { class: "wordmark-head" }, "Speech-to-Text"),
+        h("span", { class: "wordmark-tail" }, " Comparison"),
+      ),
+      h("nav", { class: "tabs", "aria-label": "Pages" }, recordNavLink, compareNavLink),
       h(
         "nav",
-        { "aria-label": "Panels" },
+        { class: "utility-nav", "aria-label": "Panels" },
         navButton("Models", () => panels.models.open()),
         navButton("Settings", () => panels.settings.open()),
         navButton("Info", () => panels.info.open()),
@@ -254,48 +355,60 @@ export async function startApp(root: HTMLElement): Promise<void> {
       ),
       exportHint,
     ),
-    createModelSelect(store, toggleModel),
-    createMic(store, () => recording.toggle()),
+    // Outside the pages so announcements are heard whichever page is showing.
     status,
-    h(
-      "section",
-      { class: "clips", "aria-labelledby": "clips-heading" },
-      h(
-        "div",
-        { class: "clips-header" },
-        clipsHeading,
-        h("button", { type: "button", class: "button button-danger", onclick: () => void clearEverything() }, "Clear all"),
-      ),
-      createClipList(store, clipActions.actions),
-    ),
+    queuePage,
+    comparePage,
+    clipPage.element,
   );
-  clipActions.setFallbackFocus(clipsHeading);
 
-  // Start-up: device, backend, crash recovery, then restore or clear an earlier session.
+  /** The heading of the page that is showing. */
+  const currentHeading = (): HTMLElement => {
+    const page = parseRoute(location.hash).page;
+    return page === "clip" ? clipPage.heading : page === "results" ? compareHeading : clipsHeading;
+  };
+  clipActions.setFallbackFocus(() => currentHeading().focus({ preventScroll: true }));
+
+  const updateTitle = (): void => {
+    const route = parseRoute(location.hash);
+    const page = route.page === "queue" ? "Record" : route.page === "results" ? "Compare" : clipPage.title();
+    document.title = `${page} - ${APP_TITLE}`;
+  };
+  store.subscribe(() => {
+    if (parseRoute(location.hash).page === "clip") updateTitle();
+  });
+
+  /** Shows the page for the current hash. Focus moves to the page heading except on first load. */
+  const applyRoute = (moveFocus: boolean): void => {
+    const route = parseRoute(location.hash);
+    queuePage.hidden = route.page !== "queue";
+    comparePage.hidden = route.page !== "results";
+    clipPage.element.hidden = route.page !== "clip";
+    root.classList.toggle("page-results", route.page !== "queue");
+    if (route.page === "clip") clipPage.show(route.clipId);
+    recordNavLink.toggleAttribute("aria-current", route.page === "queue");
+    if (route.page === "queue") recordNavLink.setAttribute("aria-current", "page");
+    compareNavLink.toggleAttribute("aria-current", route.page !== "queue");
+    if (route.page !== "queue") compareNavLink.setAttribute("aria-current", route.page === "results" ? "page" : "true");
+    updateTitle();
+    if (moveFocus) {
+      currentHeading().focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+  };
+  window.addEventListener("hashchange", () => applyRoute(true));
+  applyRoute(false);
+
+  // Start-up: device, backend, crash recovery, then restore the earlier session.
   announce("Preparing.");
   const [deviceInfo, backend] = await Promise.all([getDeviceInfo(), detectBackend()]);
   store.set({ device: deviceInfo, backend });
   const recovered = await db.recoverCrash(deviceInfo);
   const clips = await db.listClips();
-  let restored = clips.length > 0;
-  if (clips.length > 0) {
-    const choice = await choiceDialog(
-      "Previous session found",
-      `${clips.length} ${clips.length === 1 ? "clip" : "clips"} from an earlier session are stored on this device. Restore them, or clear all clips and logs.`,
-      [
-        { value: "restore", label: "Restore", primary: true },
-        { value: "clear", label: "Clear all", danger: true },
-      ],
-      null,
-    );
-    // Escape keeps the data: restoring is the safe default.
-    if (choice === "clear") {
-      await db.clearAll();
-      restored = false;
-    }
-  }
+  // Earlier clips and entries are always restored silently.
+  const restored = clips.length > 0;
   if (restored) {
-    store.set({ clips: await db.listClips(), entries: await db.listEntries() });
+    store.set({ clips, entries: await db.listEntries() });
   }
   store.set({ micBusy: false });
   if (import.meta.env.DEV) {

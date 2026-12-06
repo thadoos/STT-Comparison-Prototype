@@ -21,7 +21,7 @@ export function createPanel(title: string, hooks: { onOpen?: () => void; onClose
       "div",
       { class: "panel-header" },
       h("h2", { id: headingId }, title),
-      h("button", { type: "button", class: "button", onclick: () => dialog.close() }, "Close"),
+      h("button", { type: "button", class: "button button-quiet panel-close", onclick: () => dialog.close() }, "Close"),
     ),
     body,
   );
@@ -113,7 +113,7 @@ export function choiceDialog(
     const cancel =
       cancelLabel === null
         ? null
-        : h("button", { type: "button", class: "button", onclick: () => dialog.close() }, cancelLabel);
+        : h("button", { type: "button", class: "button button-quiet", onclick: () => dialog.close() }, cancelLabel);
     const dialog = h(
       "dialog",
       { class: "panel confirm", "aria-labelledby": headingId },

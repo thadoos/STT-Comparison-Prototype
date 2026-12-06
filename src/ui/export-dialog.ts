@@ -31,9 +31,9 @@ export async function openExport(store: Store<AppState>, announce: (message: str
     ),
   );
   const format = await choiceDialog("Export", body, [
-    { value: "json", label: "JSON", primary: true },
-    { value: "csv", label: "CSV", primary: true },
-    { value: "zip", label: "ZIP", primary: true },
+    { value: "json", label: "JSON" },
+    { value: "csv", label: "CSV" },
+    { value: "zip", label: "ZIP" },
   ], "Cancel", block);
   if (format === null) return;
   const why = block.reason();

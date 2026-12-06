@@ -1,0 +1,210 @@
+import { buildMatrix, formatMetric, type MatrixMetric } from "../metrics/matrix";
+import { getEntry } from "../models/catalogue";
+import type { AppState, Store } from "../state/store";
+import { formatDuration, h, setChildren, uid } from "./dom";
+import { CONDITION_LABELS, TYPE_LABELS } from "./clip-list";
+import { backendLabels, bestModels, cellView, totalsText } from "./compare-logic";
+import { clipHash } from "./route";
+
+const METRICS: { id: MatrixMetric; label: string }[] = [
+  { id: "wer", label: "Word error rate" },
+  { id: "firstText", label: "First text" },
+  { id: "finalLatency", label: "Final latency" },
+  { id: "rtf", label: "Speed (RTF)" },
+];
+
+/** Remembered for the session; the page is created once but a re-created page keeps the choice. */
+let chosenMetric: MatrixMetric = "wer";
+
+export interface ComparePageOptions {
+  /** Called when a row is clicked. Defaults to navigating to the clip hash. */
+  onOpenClip?(clipId: string): void;
+}
+
+/** Stats across clips: one row per clip, one column per model, for the chosen metric. No transcript text. */
+export function createComparePage(store: Store<AppState>, options: ComparePageOptions = {}): HTMLElement {
+  const open = options.onOpenClip ?? ((id: string) => void (location.hash = clipHash(id)));
+  const groupName = uid("metric");
+
+  const radios = new Map<MatrixMetric, HTMLInputElement>();
+  const segments = METRICS.map((m) => {
+    const input = h("input", { type: "radio", name: groupName, value: m.id, class: "visually-hidden" });
+    input.checked = m.id === chosenMetric;
+    input.addEventListener("change", () => {
+      if (!input.checked) return;
+      chosenMetric = m.id;
+      render(store.get(), true);
+    });
+    radios.set(m.id, input);
+    return h("label", { class: "segment" }, input, h("span", null, m.label));
+  });
+  const legendItem = (tone: string, name: string, range: string): HTMLElement =>
+    h(
+      "li",
+      { class: `legend-item cell-${tone}` },
+      h("span", { class: "legend-swatch", "aria-hidden": "true" }),
+      h("span", { class: "legend-name" }, name),
+      h("span", { class: "legend-range" }, range),
+    );
+  const legend = h(
+    "ul",
+    { class: "legend", "aria-label": "Word error rate tones" },
+    legendItem("good", "Good", "10% or less"),
+    legendItem("ok", "OK", "10 to 25%"),
+    legendItem("bad", "Poor", "over 25%"),
+  );
+  const legendNote = h("p", { class: "legend-note" }, "Lower is better. Colour tones apply to word error rate.");
+  const toolbar = h(
+    "div",
+    { class: "compare-toolbar" },
+    h("div", { class: "segmented", role: "radiogroup", "aria-label": "Metric" }, ...segments),
+    legend,
+    legendNote,
+  );
+
+  const emptyNoClips = h(
+    "p",
+    { class: "empty-state" },
+    "No clips yet. Record one on the ",
+    h("a", { href: "#/" }, "Record page"),
+    " to compare models.",
+  );
+  const emptyNotProcessed = h(
+    "p",
+    { class: "empty-state" },
+    "Nothing has been processed yet. Press Process clips on the ",
+    h("a", { href: "#/" }, "Record page"),
+    ".",
+  );
+  const caption = h("caption", { class: "visually-hidden" });
+  const thead = h("thead");
+  const tbody = h("tbody");
+  const table = h("table", { class: "compare-table" }, caption, thead, tbody);
+  const wrap = h(
+    "div",
+    { class: "table-wrap compare-wrap", tabindex: 0, role: "region", "aria-label": "Comparison table, scrolls horizontally" },
+    table,
+  );
+
+  let prev: AppState | null = null;
+  let prevMetric: MatrixMetric | null = null;
+  function render(s: AppState, force = false): void {
+    if (!force && prev && prev.clips === s.clips && prev.entries === s.entries && prevMetric === chosenMetric) return;
+    prev = s;
+    prevMetric = chosenMetric;
+    for (const [id, input] of radios) input.checked = id === chosenMetric;
+    const metric = chosenMetric;
+    const label = METRICS.find((m) => m.id === metric)?.label ?? "";
+    const matrix = buildMatrix(s.clips, s.entries, metric);
+    const hasData = matrix.rows.some((r) => Object.keys(r.cells).length > 0);
+    emptyNoClips.hidden = s.clips.length > 0;
+    emptyNotProcessed.hidden = s.clips.length === 0 || hasData;
+    toolbar.hidden = s.clips.length === 0;
+    legend.hidden = metric !== "wer";
+    legendNote.hidden = metric === "wer";
+    wrap.hidden = !hasData;
+    if (!hasData) return;
+
+    caption.textContent = `${label} for each clip and model. The best model has the lowest mean.`;
+    const best = bestModels(matrix.models, matrix.totals);
+    const allEntries = s.entries.map((x) => x.entry);
+
+    setChildren(
+      thead,
+      h(
+        "tr",
+        null,
+        h("th", { scope: "col", class: "col-clip" }, "Clip"),
+        matrix.models.map((model) => {
+          const totals = matrix.totals[model];
+          const backends = backendLabels(model, allEntries).join(" / ");
+          const isBest = best.includes(model);
+          const text = totals ? totalsText(metric, totals) : null;
+          return h(
+            "th",
+            { scope: "col", class: `col-model${isBest ? " is-best" : ""}` },
+            h("span", { class: "model-head-name" }, getEntry(model).label),
+            backends ? h("span", { class: "model-head-sub" }, backends) : null,
+            totals
+              ? h(
+                  "span",
+                  { class: "model-head-totals" },
+                  h(
+                    "span",
+                    { class: "model-head-mean" },
+                    h("span", { class: "model-head-mean-label" }, "mean "),
+                    formatMetric(metric, totals.mean),
+                  ),
+                  isBest
+                    ? h("span", { class: "best-badge" }, "Best", h("span", { class: "visually-hidden" }, " (lowest mean)"))
+                    : null,
+                )
+              : null,
+            totals
+              ? h(
+                  "span",
+                  { class: "model-head-stats" },
+                  `median ${formatMetric(metric, totals.median)}, worst ${formatMetric(metric, totals.worst)}`,
+                )
+              : null,
+            text ? h("span", { class: "model-head-runs" }, text.runs) : null,
+          );
+        }),
+      ),
+    );
+
+    setChildren(
+      tbody,
+      matrix.rows.map((row) => {
+        const clip = row.clip;
+        const link = h(
+          "a",
+          { class: "clip-link", href: clipHash(clip.id) },
+          `Clip ${clip.index}`,
+        );
+        const tr = h(
+          "tr",
+          { class: "compare-row" },
+          h(
+            "th",
+            { scope: "row", class: "col-clip" },
+            link,
+            h("span", { class: "clip-duration" }, formatDuration(clip.stats.durationMs)),
+            h(
+              "span",
+              { class: "clip-tags" },
+              h("span", { class: "tag" }, TYPE_LABELS[clip.tags.type]),
+              h("span", { class: "tag" }, CONDITION_LABELS[clip.tags.condition]),
+            ),
+          ),
+          matrix.models.map((model) => {
+            const waiting = getEntry(model).mode === "replay" && clip.models.includes(model);
+            const v = cellView(metric, row.cells[model], waiting);
+            return h(
+              "td",
+              { class: `cell cell-${v.tone} cell-${v.kind}` },
+              h("span", { class: "cell-tile" }, v.text),
+            );
+          }),
+        );
+        tr.addEventListener("click", (e) => {
+          if ((e.target as Element).closest("a, button")) return;
+          open(clip.id);
+        });
+        return tr;
+      }),
+    );
+  }
+
+  const root = h(
+    "div",
+    { class: "compare-page" },
+    toolbar,
+    emptyNoClips,
+    emptyNotProcessed,
+    wrap,
+  );
+  render(store.get(), true);
+  store.subscribe((s) => render(s));
+  return root;
+}
