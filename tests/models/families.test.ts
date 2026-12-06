@@ -211,3 +211,41 @@ describe("distil-whisper family", () => {
     expect(getFamily("distil-whisper").generateOptions(getEntry("distil-small.en"), 5000)).toEqual({ return_timestamps: false });
   });
 });
+
+describe("moonshine family", () => {
+  const moonshine = getFamily("moonshine");
+
+  it("is registered with the plain text streamer and a clip limit", () => {
+    expect(moonshine.id).toBe("moonshine");
+    expect(moonshine.label).toBe("Moonshine");
+    expect(moonshine.streamer).toBe("text");
+    expect(moonshine.maxClipMs).toBe(60000);
+  });
+  it("lists tiny and base as local replay models", () => {
+    const ids = CATALOGUE.filter((e) => e.family === "moonshine").map((e) => e.id);
+    expect(ids).toEqual(["moonshine-tiny", "moonshine-base"]);
+    for (const id of ids) {
+      expect(getEntry(id).engine).toBe("local");
+      expect(getEntry(id).mode).toBe("replay");
+      expect(getEntry(id).shortLabel).toBe(id);
+    }
+  });
+  it("uses the small-model dtypes and the shared file set", () => {
+    expect(selectDtype("moonshine-tiny", "webgpu", true)).toEqual({ encoder_model: "fp32", decoder_model_merged: "q4" });
+    expect(selectDtype("moonshine-base", "wasm", false)).toEqual({ encoder_model: "q8", decoder_model_merged: "q8" });
+    expect(requiredFiles("moonshine-tiny", selectDtype("moonshine-tiny", "wasm", false))).toEqual([
+      "onnx/encoder_model_quantized.onnx",
+      "onnx/decoder_model_merged_quantized.onnx",
+      ...SHARED_FILES,
+    ]);
+  });
+  it("sets no language, task, timestamps or chunking, only a token budget scaled to the clip", () => {
+    const o = getFamily("moonshine").generateOptions(getEntry("moonshine-tiny"), 40000);
+    expect(o).toEqual({ max_new_tokens: 260 });
+  });
+  it("gives very short clips a usable token budget instead of zero", () => {
+    const o = moonshine.generateOptions(getEntry("moonshine-tiny"), 500);
+    expect(o.max_new_tokens).toBe(8);
+  });
+});
+

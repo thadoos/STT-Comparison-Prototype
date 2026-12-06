@@ -16,6 +16,8 @@ interface Listing {
 const FIXTURES: Partial<Record<LocalModelId, string>> = {
   "distil-small.en": "onnx-community_distil-small.en",
   "distil-large-v3.5": "onnx-community_distil-large-v3.5-ONNX",
+  "moonshine-tiny": "onnx-community_moonshine-tiny-ONNX",
+  "moonshine-base": "onnx-community_moonshine-base-ONNX",
 };
 
 function listing(id: LocalModelId): Listing {

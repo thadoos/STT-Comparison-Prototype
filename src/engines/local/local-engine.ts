@@ -154,7 +154,11 @@ export class LocalEngine implements SttEngine {
       const { durationMs, timeoutMs } = opts;
       const entry = getEntry(model);
       if (!entry.family) throw new EngineError("other", `Model has no family: ${model}`);
-      const options = getFamily(entry.family).generateOptions(entry, durationMs);
+      const family = getFamily(entry.family);
+      if (family.maxClipMs !== undefined && durationMs > family.maxClipMs) {
+        throw new EngineError("unsupported", `Clip is longer than the ${family.label} limit of ${family.maxClipMs / 1000} s`);
+      }
+      const options = family.generateOptions(entry, durationMs);
       const copy = audio.slice();
       let firstTextMs: number | null = null;
       let t0 = 0;

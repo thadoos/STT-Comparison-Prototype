@@ -107,6 +107,36 @@ async function loadOn(engine: LocalEngine, variant: LocalVariant): Promise<{ loa
 const loadPosts = (): Posted[] =>
   FakeWorker.instances.flatMap((w) => w.posted as Posted[]).filter((m) => m.type === "load");
 
+describe("LocalEngine clip limits", () => {
+  const MOON_WASM: LocalVariant = { model: "moonshine-tiny", backend: "wasm" };
+
+  it("rejects a clip longer than the family's limit as unsupported without sending it to the worker", async () => {
+    stubNoGpu();
+    const engine = new LocalEngine();
+    await loadOn(engine, MOON_WASM);
+    const sent = (): number => (FakeWorker.instances.flatMap((w) => w.posted as Posted[]).filter((m) => m.type === "transcribe")).length;
+    const err = await engine.transcribe(new Float32Array(16000), { durationMs: 61000, timeoutMs: 1000 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(EngineError);
+    expect((err as EngineError).kind).toBe("unsupported");
+    expect((err as EngineError).message).toMatch(/60 s/);
+    expect(sent()).toBe(0);
+    expect(engine.loadedVariant).toBe("moonshine-tiny@wasm");
+  });
+
+  it("sends a clip at the limit to the worker", async () => {
+    stubNoGpu();
+    const engine = new LocalEngine();
+    await loadOn(engine, MOON_WASM);
+    const p = engine.transcribe(new Float32Array(16000), { durationMs: 60000, timeoutMs: 1000 });
+    await flush();
+    const posted = latestWorker().posted[latestWorker().posted.length - 1] as Posted & { options?: Record<string, unknown> };
+    expect(posted.type).toBe("transcribe");
+    expect(posted.options).toEqual({ max_new_tokens: 390 });
+    reply({ type: "result", text: "hello", generateMs: 5 });
+    await expect(p).resolves.toMatchObject({ text: "hello" });
+  });
+});
+
 describe("LocalEngine variants", () => {
   it("loads on the backend the variant names; the same variant is not reloaded", async () => {
     stubGpu();
