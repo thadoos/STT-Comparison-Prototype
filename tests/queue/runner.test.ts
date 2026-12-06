@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { encodeWav } from "../../src/audio/wav";
-import { EngineError, type WhisperEngine } from "../../src/engines/whisper/whisper-engine";
+import { EngineError, type LocalEngine } from "../../src/engines/local/local-engine";
 import type { SttEvent } from "../../src/engines/types";
 import type { DeviceInfo, LogEntry } from "../../src/log/schema";
 import { QueueRunner, type ReplayEngine, type RunnerStore, type RunState } from "../../src/queue/runner";
@@ -16,7 +16,7 @@ const device: DeviceInfo = {
 };
 
 // Compile-time check: the real engine satisfies the runner's engine surface.
-const _whisperIsReplay: (e: WhisperEngine) => ReplayEngine = (e) => e;
+const _whisperIsReplay: (e: LocalEngine) => ReplayEngine = (e) => e;
 void _whisperIsReplay;
 
 const TINY: ModelId = "whisper-tiny.en";
@@ -184,7 +184,8 @@ describe("QueueRunner", () => {
       expect(e.error).toBeNull();
       expect(e.finalText).toBe("hello");
       expect(e.mode).toBe("replay");
-      expect(e.engine).toBe("whisper-local");
+      expect(e.engine).toBe("local");
+      expect(e.family).toBe("whisper");
       expect(e.backend).toBe("wasm");
       expect(e.backendDetail.threads).toBe(4);
       expect(e.backendDetail.backendPreference).toBeUndefined();

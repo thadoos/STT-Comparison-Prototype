@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { approxSizeMb, CATALOGUE, filesToDelete, getEntry, requiredFiles, selectDtype } from "../../src/models/catalogue";
 import { cachedState } from "../../src/models/cache";
-import { whisperGenerateOptions } from "../../src/engines/whisper/options";
 import { getFamily } from "../../src/models/families";
-import type { LocalModelId } from "../../src/types";
+import type { LocalModelId, ModelId } from "../../src/types";
 
 const SMALL: LocalModelId[] = ["whisper-tiny.en", "whisper-base.en", "whisper-small.en"];
 const LARGE: LocalModelId[] = ["whisper-medium.en", "whisper-large-v3-turbo"];
@@ -88,6 +87,11 @@ describe("whisper family characterisation: filesToDelete", () => {
   });
 });
 
+function whisperGenerateOptions(id: ModelId, durationMs: number): Record<string, unknown> {
+  const entry = getEntry(id);
+  return getFamily(entry.family!).generateOptions(entry, durationMs);
+}
+
 describe("whisper family characterisation: generate options", () => {
   it.each(ALL)("%s short clip", (id) => {
     expect(whisperGenerateOptions(id, 5000)).toEqual({ ...getEntry(id).generate, return_timestamps: false });
@@ -111,7 +115,7 @@ describe("whisper family", () => {
     expect(whisper.streamer).toBe("whisper");
   });
   it("tags every local catalogue entry with the whisper family, a short label and a size", () => {
-    for (const e of CATALOGUE.filter((x) => x.engine === "whisper-local")) {
+    for (const e of CATALOGUE.filter((x) => x.engine === "local")) {
       expect(e.family).toBe("whisper");
       expect(e.shortLabel).toBe(e.id.replace(/^whisper-/, ""));
       expect(e.size).toBe(LARGE.includes(e.id as LocalModelId) ? "large" : "small");

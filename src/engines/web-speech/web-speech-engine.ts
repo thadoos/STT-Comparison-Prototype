@@ -1,6 +1,6 @@
 import type { LogEntry } from "../../log/schema";
 import type { SttEngine, SttEvent } from "../types";
-import { EngineError } from "../whisper/whisper-engine";
+import { EngineError } from "../local/local-engine";
 import { InterimTracker } from "./revisions";
 
 /** Minimal shape of SpeechRecognition (absent from lib.dom). */

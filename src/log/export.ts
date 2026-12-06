@@ -13,6 +13,7 @@ export const CSV_COLUMNS: readonly string[] = [
   "tags.type",
   "tags.note",
   "engine",
+  "family",
   "model",
   "backend",
   "backendDetail.backendPreference",

@@ -14,7 +14,7 @@ export interface ModelsPanelActions {
   blockedReason(): string | null;
 }
 
-const LOCAL = CATALOGUE.filter((e) => e.engine === "whisper-local");
+const LOCAL = CATALOGUE.filter((e) => e.engine === "local");
 
 /** Model manager (spec section 10): each Whisper model has a WebGPU and a WASM variant, downloaded separately. */
 export function createModelsPanel(store: Store<AppState>, actions: ModelsPanelActions): Panel {

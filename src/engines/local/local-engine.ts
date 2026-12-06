@@ -2,11 +2,11 @@ import { backendUnavailableReason } from "../../device/backends";
 import { detectBackend, wasmThreads, type DetectedBackend } from "../../device/device-info";
 import type { LogEntry } from "../../log/schema";
 import { getEntry, selectDtype } from "../../models/catalogue";
+import { getFamily } from "../../models/families";
 import { variantKey, type LocalVariant } from "../../models/variant";
 import type { ModelId, LocalVariantKey } from "../../types";
 import type { SttEngine, SttEvent } from "../types";
-import { whisperGenerateOptions } from "./options";
-import { OOM_PATTERN, type MainToWorker, type WhisperDevice, type WorkerToMain } from "./protocol";
+import { OOM_PATTERN, type MainToWorker, type LocalDevice, type WorkerToMain } from "./protocol";
 
 export type EngineErrorKind = NonNullable<LogEntry["error"]>["kind"];
 
@@ -19,7 +19,7 @@ export class EngineError extends Error {
   }
 }
 
-export interface WhisperInitOptions {
+export interface LocalInitOptions {
   variant: LocalVariant;
   onProgress?: (loaded: number, total: number) => void;
 }
@@ -49,13 +49,13 @@ interface Pending {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-export class WhisperEngine implements SttEngine {
-  readonly id = "whisper-local";
-  readonly label = "Whisper (local)";
+export class LocalEngine implements SttEngine {
+  readonly id = "local";
+  readonly label = "Local models";
   readonly mode = "replay" as const;
 
   loadedModel: ModelId | null = null;
-  backend: WhisperDevice | null = null;
+  backend: LocalDevice | null = null;
   dtype: Record<string, string> | null = null;
   /** Configured WASM threads; null on WebGPU. */
   threads: number | null = null;
@@ -74,8 +74,8 @@ export class WhisperEngine implements SttEngine {
       : null;
   }
 
-  async init(opts?: WhisperInitOptions): Promise<void> {
-    if (!opts?.variant) throw new Error("WhisperEngine.init requires a variant");
+  async init(opts?: LocalInitOptions): Promise<void> {
+    if (!opts?.variant) throw new Error("LocalEngine.init requires a variant");
     await this.load(opts.variant, opts.onProgress);
   }
 
@@ -91,8 +91,8 @@ export class WhisperEngine implements SttEngine {
     return this.exclusive(async () => {
       const { model: id, backend: device } = variant;
       const entry = getEntry(id);
-      if (entry.engine !== "whisper-local" || !entry.repo || !entry.revision) {
-        throw new Error(`Not a local Whisper model: ${id}`);
+      if (entry.engine !== "local" || !entry.family || !entry.repo || !entry.revision) {
+        throw new Error(`Not a local model: ${id}`);
       }
       this.detected ??= await detectBackend();
       const unavailable = backendUnavailableReason(this.detected, device);
@@ -112,6 +112,7 @@ export class WhisperEngine implements SttEngine {
           type: "load",
           reqId: this.nextReqId++,
           modelId: id,
+          family: entry.family,
           repo: entry.repo,
           revision: entry.revision,
           device,
@@ -151,7 +152,9 @@ export class WhisperEngine implements SttEngine {
       if (!model) throw new EngineError("other", "No model loaded");
       if (audio.length === 0) throw new EngineError("other", "Empty audio");
       const { durationMs, timeoutMs } = opts;
-      const options = whisperGenerateOptions(model, durationMs);
+      const entry = getEntry(model);
+      if (!entry.family) throw new EngineError("other", `Model has no family: ${model}`);
+      const options = getFamily(entry.family).generateOptions(entry, durationMs);
       const copy = audio.slice();
       let firstTextMs: number | null = null;
       let t0 = 0;
@@ -217,7 +220,7 @@ export class WhisperEngine implements SttEngine {
   }
 
   private async exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.busy) throw new EngineError("other", "WhisperEngine is busy: only one request may run at a time");
+    if (this.busy) throw new EngineError("other", "LocalEngine is busy: only one request may run at a time");
     this.busy = true;
     try {
       return await fn();
@@ -227,7 +230,7 @@ export class WhisperEngine implements SttEngine {
   }
 
   private spawn(): Worker {
-    const worker = new Worker(new URL("./whisper.worker.ts", import.meta.url), { type: "module" });
+    const worker = new Worker(new URL("./local.worker.ts", import.meta.url), { type: "module" });
     worker.onmessage = (e: MessageEvent<WorkerToMain>) => {
       if (this.pending && e.data.reqId === this.pending.reqId) this.pending.onMessage(e.data);
     };

@@ -32,7 +32,7 @@ function marker(over: Partial<InProgress> = {}): InProgress {
 
 function entryFor(clip: Clip) {
   return buildEntry({
-    sessionId: clip.sessionId, clip, model: "whisper-tiny.en", engine: "whisper-local", backend: "wasm",
+    sessionId: clip.sessionId, clip, model: "whisper-tiny.en", engine: "local", backend: "wasm",
     backendDetail: { dtype: null, threads: null, crossOriginIsolated: false, processing: null },
     mode: "replay", device,
     run: { batchId: "b", order: 0, clipIndex: clip.index, warmup: false, concurrentRecording: false, timestamp: "t" },

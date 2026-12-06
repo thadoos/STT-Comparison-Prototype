@@ -16,7 +16,7 @@ function makeClip(index = 1, referenceText = "turn on the light"): Clip {
 
 function makeEntry(over: { finalText?: string; error?: LogEntry["error"]; clip?: Clip } = {}): LogEntry {
   return buildEntry({
-    sessionId: "abcdef12-0000", clip: over.clip ?? makeClip(), model: "whisper-tiny.en", engine: "whisper-local", backend: "wasm",
+    sessionId: "abcdef12-0000", clip: over.clip ?? makeClip(), model: "whisper-tiny.en", engine: "local", backend: "wasm",
     backendDetail: { dtype: { encoder_model: "q8" }, threads: 4, crossOriginIsolated: true, processing: null, backendPreference: "wasm" },
     mode: "replay",
     device: { userAgent: "ua", platform: "p", memoryGb: 8, cores: 4, webgpu: true, gpuAdapter: null, storagePersisted: false },

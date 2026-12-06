@@ -1,4 +1,5 @@
 import { computeAccuracy, isSuspectEmpty, werPunctOf } from "../metrics/accuracy";
+import { getEntry } from "../models/catalogue";
 import { NORMALISER_VERSION } from "../metrics/normalise";
 import { APP_VERSION, ONNXRUNTIME_VERSION, TRANSFORMERS_VERSION } from "../version";
 import type { Clip, ModelId } from "../types";
@@ -8,7 +9,7 @@ export interface BuildEntryInput {
   sessionId: string;
   clip: Clip;
   model: ModelId;
-  engine: "whisper-local" | "web-speech";
+  engine: "local" | "web-speech";
   backend: LogEntry["backend"];
   backendDetail: LogEntry["backendDetail"];
   mode: LogEntry["mode"];
@@ -62,6 +63,7 @@ export function buildEntry(input: BuildEntryInput): LogEntry {
     source: "own",
     tags: clip.tags,
     engine: input.engine,
+    ...(input.engine === "local" ? { family: getEntry(input.model).family } : {}),
     model: input.model,
     backend: input.backend,
     backendDetail: input.backendDetail,

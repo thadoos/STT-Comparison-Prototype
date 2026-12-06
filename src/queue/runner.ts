@@ -1,6 +1,6 @@
 import { decodeWav } from "../audio/wav";
 import type { SttEvent } from "../engines/types";
-import { EngineError, type TranscribeOptions, type TranscribeResult } from "../engines/whisper/whisper-engine";
+import { EngineError, type TranscribeOptions, type TranscribeResult } from "../engines/local/local-engine";
 import { buildEntry, WARMUP_AUDIO } from "../log/entry";
 import { NOT_DOWNLOADED, type DeviceInfo, type LogEntry } from "../log/schema";
 import { getEntry } from "../models/catalogue";
@@ -12,7 +12,7 @@ import { planBatch, type PendingRun } from "./order";
 
 export { NOT_DOWNLOADED };
 
-/** The surface of `WhisperEngine` the runner drives. */
+/** The surface of `LocalEngine` the runner drives. */
 export interface ReplayEngine {
   readonly loadedModel: ModelId | null;
   /** The loaded model and backend as a variant key, or null. */
@@ -487,7 +487,7 @@ export class QueueRunner {
       sessionId: this.opts.sessionId,
       clip: ctx.clip,
       model: ctx.model,
-      engine: "whisper-local",
+      engine: "local",
       // The variant's backend, also for runs that never loaded, so every entry groups with its variant.
       backend: ctx.backend,
       backendDetail: {

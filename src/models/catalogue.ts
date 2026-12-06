@@ -13,7 +13,7 @@ interface CatalogueEntryBase {
   size?: "small" | "large";
   /** The fp32 encoder is stored with a separate `.onnx_data` weights file. */
   largeData?: boolean;
-  engine: "whisper-local" | "web-speech";
+  engine: "local" | "web-speech";
   mode: "replay" | "live-only";
   repo?: string;
   revision?: string;
@@ -36,7 +36,7 @@ const ENTRIES = [
     family: "whisper",
     shortLabel: "tiny.en",
     size: "small",
-    engine: "whisper-local",
+    engine: "local",
     mode: "replay",
     repo: "onnx-community/whisper-tiny.en",
     revision: "794207fec2761281fe63a23a94b7e9f53a4efbc1",
@@ -48,7 +48,7 @@ const ENTRIES = [
     family: "whisper",
     shortLabel: "base.en",
     size: "small",
-    engine: "whisper-local",
+    engine: "local",
     mode: "replay",
     repo: "onnx-community/whisper-base.en",
     revision: "51eefc0af78b103839eda9e7e4f4186acc6517fe",
@@ -60,7 +60,7 @@ const ENTRIES = [
     family: "whisper",
     shortLabel: "small.en",
     size: "small",
-    engine: "whisper-local",
+    engine: "local",
     mode: "replay",
     repo: "onnx-community/whisper-small.en",
     revision: "482fb8ba081b6e906f92efe103622316b2a0cc69",
@@ -72,7 +72,7 @@ const ENTRIES = [
     family: "whisper",
     shortLabel: "medium.en",
     size: "large",
-    engine: "whisper-local",
+    engine: "local",
     mode: "replay",
     repo: "Xenova/whisper-medium.en",
     revision: "4fbcf6e6deb6b1af698e6925bfe00730bd4be715",
@@ -85,7 +85,7 @@ const ENTRIES = [
     shortLabel: "large-v3-turbo",
     size: "large",
     largeData: true,
-    engine: "whisper-local",
+    engine: "local",
     mode: "replay",
     repo: "onnx-community/whisper-large-v3-turbo",
     revision: "360ebcde2559d60bb474678be3c1de9ef347d01a",

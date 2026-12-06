@@ -1,6 +1,6 @@
 import { backendUnavailableReason } from "../device/backends";
 import { requestPersistence, storageEstimate } from "../device/device-info";
-import type { WhisperEngine } from "../engines/whisper/whisper-engine";
+import type { LocalEngine } from "../engines/local/local-engine";
 import { approxSizeMb, filesToDelete, getEntry, selectDtype } from "../models/catalogue";
 import { cachedState, deleteAllModels, deleteFiles } from "../models/cache";
 import { BACKEND_LABELS, variantKey, LOCAL_VARIANT_KEYS, localVariantOf } from "../models/variant";
@@ -14,7 +14,7 @@ const PROGRESS_STEP = 0.01;
 
 export interface ModelManagerDeps {
   store: Store<AppState>;
-  engine: WhisperEngine;
+  engine: LocalEngine;
   /** A getter: the runner is created after the manager because it uses `isCached`. */
   runner(): QueueRunner;
   announce(message: string): void;

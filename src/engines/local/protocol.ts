@@ -1,9 +1,10 @@
+import type { FamilyId } from "../../models/families";
 import type { ModelId } from "../../types";
 
 /** Messages identifying out-of-memory, allocation failure or WebGPU device loss. */
 export const OOM_PATTERN = /out of memory|OOM|allocation|Failed to allocate|device (was )?lost|bad_alloc|memory access out of bounds/i;
 
-export type WhisperDevice = "webgpu" | "wasm";
+export type LocalDevice = "webgpu" | "wasm";
 
 /** Error kinds the worker can identify itself. Timeouts and crashes are detected on the main thread. */
 export type WorkerErrorKind = "oom" | "unsupported" | "other";
@@ -12,9 +13,11 @@ export interface LoadRequest {
   type: "load";
   reqId: number;
   modelId: ModelId;
+  /** Decides how partial text is streamed. */
+  family: FamilyId;
   repo: string;
   revision: string;
-  device: WhisperDevice;
+  device: LocalDevice;
   dtype: Record<string, string>;
   numThreads: number;
 }

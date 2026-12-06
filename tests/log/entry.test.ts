@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildEntry, syncWithClip, withReference, withWerPunct, type BuildEntryInput } from "../../src/log/entry";
-import { isValidTags, type DeviceInfo, type LogEntry } from "../../src/log/schema";
+import { isLocalEngine, isValidTags, type DeviceInfo, type LogEntry } from "../../src/log/schema";
 import { DEFAULT_TAGS, type Clip } from "../../src/types";
 
 const device: DeviceInfo = {
@@ -18,7 +18,7 @@ function makeClip(index = 1, referenceText = "turn on the light"): Clip {
 
 function makeInput(over: Partial<BuildEntryInput> = {}): BuildEntryInput {
   return {
-    sessionId: "s1", clip: makeClip(), model: "whisper-tiny.en", engine: "whisper-local", backend: "wasm",
+    sessionId: "s1", clip: makeClip(), model: "whisper-tiny.en", engine: "local", backend: "wasm",
     backendDetail: { dtype: null, threads: 4, crossOriginIsolated: true, processing: null },
     mode: "replay", device,
     run: { batchId: "b", order: 0, clipIndex: 1, warmup: false, concurrentRecording: false, timestamp: "t" },
@@ -76,10 +76,20 @@ describe("buildEntry", () => {
   it("entry JSON has exactly the 13.1 top-level keys", () => {
     const keys = Object.keys(JSON.parse(JSON.stringify(buildEntry(makeInput())))).sort();
     expect(keys).toEqual(
-      ["schemaVersion", "sessionId", "clipId", "source", "tags", "engine", "model", "backend", "backendDetail", "mode",
+      ["schemaVersion", "sessionId", "clipId", "source", "tags", "engine", "family", "model", "backend", "backendDetail", "mode",
         "device", "capture", "audio", "run", "referenceText", "events", "finalText", "timings", "output", "accuracy",
         "error", "versions"].sort(),
     );
+  });
+  it("logs the model family for local runs and omits it for Web Speech", () => {
+    expect(buildEntry(makeInput()).family).toBe("whisper");
+    const live = buildEntry(makeInput({ model: "web-speech", engine: "web-speech" }));
+    expect(live).not.toHaveProperty("family");
+  });
+  it("treats the legacy engine value whisper-local as local", () => {
+    expect(isLocalEngine({ engine: "local" })).toBe(true);
+    expect(isLocalEngine({ engine: "whisper-local" })).toBe(true);
+    expect(isLocalEngine({ engine: "web-speech" })).toBe(false);
   });
   it("fills versions", () => {
     const v = buildEntry(makeInput()).versions;

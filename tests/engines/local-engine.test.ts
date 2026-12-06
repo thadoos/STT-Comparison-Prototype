@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EngineError, LOAD_TIMEOUT_MS, WhisperEngine } from "../../src/engines/whisper/whisper-engine";
-import { OOM_PATTERN } from "../../src/engines/whisper/protocol";
+import { EngineError, LOAD_TIMEOUT_MS, LocalEngine } from "../../src/engines/local/local-engine";
+import { OOM_PATTERN } from "../../src/engines/local/protocol";
 import type { LocalVariant } from "../../src/models/variant";
 
 const TINY_WASM: LocalVariant = { model: "whisper-tiny.en", backend: "wasm" };
@@ -40,9 +40,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("WhisperEngine load timeout", () => {
+describe("LocalEngine load timeout", () => {
   it("rejects with a timeout and resets the worker when a load never finishes", async () => {
-    const engine = new WhisperEngine();
+    const engine = new LocalEngine();
     const result = engine.load(TINY_WASM).catch((err: unknown) => err);
     await flush();
     expect(FakeWorker.instances[0]?.posted).toHaveLength(1);
@@ -58,7 +58,7 @@ describe("WhisperEngine load timeout", () => {
   });
 
   it("a load that finishes in time clears the timer", async () => {
-    const engine = new WhisperEngine();
+    const engine = new LocalEngine();
     const result = engine.load(TINY_WASM);
     await flush();
     expect(FakeWorker.instances[0]?.posted).toHaveLength(1);
@@ -82,7 +82,7 @@ function stubNoGpu(): void {
   vi.stubGlobal("navigator", {});
 }
 
-type Posted = { type: string; reqId: number; device?: string; dtype?: Record<string, string> };
+type Posted = { type: string; reqId: number; device?: string; dtype?: Record<string, string>; family?: string };
 
 function latestWorker(): FakeWorker {
   const w = FakeWorker.instances[FakeWorker.instances.length - 1];
@@ -97,7 +97,7 @@ function reply(msg: Record<string, unknown>): void {
   w.onmessage?.({ data: { ...msg, reqId } } as MessageEvent);
 }
 
-async function loadOn(engine: WhisperEngine, variant: LocalVariant): Promise<{ loadMs: number }> {
+async function loadOn(engine: LocalEngine, variant: LocalVariant): Promise<{ loadMs: number }> {
   const p = engine.load(variant);
   await flush();
   reply({ type: "loaded", loadMs: 7 });
@@ -107,22 +107,23 @@ async function loadOn(engine: WhisperEngine, variant: LocalVariant): Promise<{ l
 const loadPosts = (): Posted[] =>
   FakeWorker.instances.flatMap((w) => w.posted as Posted[]).filter((m) => m.type === "load");
 
-describe("WhisperEngine variants", () => {
+describe("LocalEngine variants", () => {
   it("loads on the backend the variant names; the same variant is not reloaded", async () => {
     stubGpu();
-    const engine = new WhisperEngine();
+    const engine = new LocalEngine();
     await expect(loadOn(engine, TINY_GPU)).resolves.toEqual({ loadMs: 7 });
     expect(engine.backend).toBe("webgpu");
     expect(engine.loadedVariant).toBe("whisper-tiny.en@webgpu");
     expect(loadPosts()).toHaveLength(1);
     expect(loadPosts()[0]?.device).toBe("webgpu");
+    expect(loadPosts()[0]?.family).toBe("whisper");
     await expect(engine.load(TINY_GPU)).resolves.toEqual({ loadMs: 0 });
     expect(loadPosts()).toHaveLength(1);
   });
 
   it("the same model on the other backend is a different variant and is reloaded with its dtype", async () => {
     stubGpu();
-    const engine = new WhisperEngine();
+    const engine = new LocalEngine();
     await loadOn(engine, TINY_GPU);
     const p = engine.load(TINY_WASM);
     await flush();
@@ -142,7 +143,7 @@ describe("WhisperEngine variants", () => {
 
   it("a load error of kind other terminates the worker and the next load spawns a new one", async () => {
     stubNoGpu();
-    const engine = new WhisperEngine();
+    const engine = new LocalEngine();
     const p = engine.load(TINY_WASM).catch((e: unknown) => e);
     await flush();
     reply({ type: "error", kind: "other", message: "boom" });
@@ -161,7 +162,7 @@ describe("WhisperEngine variants", () => {
 
   it("a std::bad_alloc error is reported as oom", async () => {
     stubNoGpu();
-    const engine = new WhisperEngine();
+    const engine = new LocalEngine();
     const p = engine.load(TINY_WASM).catch((e: unknown) => e);
     await flush();
     const w = latestWorker();
@@ -182,7 +183,7 @@ describe("WhisperEngine variants", () => {
 
   it("a failed load leaves no model or variant loaded", async () => {
     stubNoGpu();
-    const engine = new WhisperEngine();
+    const engine = new LocalEngine();
     await loadOn(engine, TINY_WASM);
     expect(engine.loadedVariant).toBe("whisper-tiny.en@wasm");
     const p = engine.load({ model: "whisper-base.en", backend: "wasm" }).catch((e: unknown) => e);
@@ -195,7 +196,7 @@ describe("WhisperEngine variants", () => {
 
   it("unload terminates the worker and clears the model", async () => {
     stubNoGpu();
-    const engine = new WhisperEngine();
+    const engine = new LocalEngine();
     await loadOn(engine, TINY_WASM);
     await engine.unload();
     expect(FakeWorker.instances[0]?.terminated).toBe(true);
@@ -205,14 +206,14 @@ describe("WhisperEngine variants", () => {
 
   it("a WASM variant on a WebGPU machine loads on wasm", async () => {
     stubGpu();
-    const engine = new WhisperEngine();
+    const engine = new LocalEngine();
     await loadOn(engine, { model: "whisper-base.en", backend: "wasm" });
     expect(engine.backend).toBe("wasm");
   });
 
   it("a WebGPU variant without WebGPU rejects as unsupported and posts nothing", async () => {
     stubNoGpu();
-    const engine = new WhisperEngine();
+    const engine = new LocalEngine();
     const err = await engine.load(TINY_GPU).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(EngineError);
     expect((err as EngineError).kind).toBe("unsupported");
@@ -223,7 +224,7 @@ describe("WhisperEngine variants", () => {
 
   it("an unavailable WebGPU variant leaves no model loaded on the old backend", async () => {
     stubNoGpu();
-    const engine = new WhisperEngine();
+    const engine = new LocalEngine();
     await loadOn(engine, TINY_WASM);
     expect(engine.backend).toBe("wasm");
     const p = engine.load(TINY_GPU).catch((e: unknown) => e);

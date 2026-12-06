@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { WhisperEngine } from "../../src/engines/whisper/whisper-engine";
+import type { LocalEngine } from "../../src/engines/local/local-engine";
 import type { QueueRunner } from "../../src/queue/runner";
 import { createStore, type AppState, type ModelState } from "../../src/state/store";
 import { LOCAL_VARIANT_KEYS } from "../../src/models/variant";
@@ -28,7 +28,7 @@ function setup() {
   } as unknown as AppState);
   const starts: number[] = [];
   const runner = { isRunning: false, start: () => starts.push(1) } as unknown as QueueRunner;
-  const engine = { loadedVariant: null, unload: async () => {} } as unknown as WhisperEngine;
+  const engine = { loadedVariant: null, unload: async () => {} } as unknown as LocalEngine;
   const manager = createModelManager({ store, engine, runner: () => runner, announce: () => {} });
   return { manager, starts, store };
 }

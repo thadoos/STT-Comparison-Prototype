@@ -1,5 +1,5 @@
 import { WebSpeechEngine } from "../engines/web-speech/web-speech-engine";
-import type { WhisperEngine } from "../engines/whisper/whisper-engine";
+import type { LocalEngine } from "../engines/local/local-engine";
 import { getEntry } from "../models/catalogue";
 import { BACKEND_LABELS, variantKey, type LocalVariant } from "../models/variant";
 import type { CaptureSettings, LocalVariantKey } from "../types";
@@ -60,7 +60,7 @@ export function micErrorMessage(err: unknown): string {
 }
 
 export interface WhisperLiveDeps {
-  engine: WhisperEngine;
+  engine: LocalEngine;
   /** The model and the backend it runs on. */
   variant: LocalVariant;
   capture: CaptureSettings;

@@ -7,7 +7,7 @@ export interface SttEvent {
 }
 
 export interface SttEngine {
-  /** e.g. "whisper-local", "web-speech" */
+  /** e.g. "local", "web-speech" */
   id: string;
   label: string;
   /** Replay engines accept saved audio. */

@@ -132,7 +132,7 @@ export async function recoverCrash(device: DeviceInfo): Promise<LogEntry | null>
     sessionId: marker.sessionId,
     clip,
     model: marker.model,
-    engine: "whisper-local",
+    engine: "local",
     backend: marker.backend,
     backendDetail: {
       dtype: marker.dtype ?? null,

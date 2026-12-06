@@ -1,7 +1,7 @@
 import { legacyBackend } from "./device/backends";
 import { detectBackend, getDeviceInfo } from "./device/device-info";
 import { isWebSpeechSupported } from "./engines/web-speech/web-speech-engine";
-import { WhisperEngine } from "./engines/whisper/whisper-engine";
+import { LocalEngine } from "./engines/local/local-engine";
 import { syncWithClip } from "./log/entry";
 import type { DeviceInfo, LogEntry } from "./log/schema";
 import { getEntry } from "./models/catalogue";
@@ -88,7 +88,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     });
   };
 
-  const engine = new WhisperEngine();
+  const engine = new LocalEngine();
   /** Clips deleted in this session; late runner output for them is dropped. */
   const deleted = new Set<string>();
   const device = (): DeviceInfo => {

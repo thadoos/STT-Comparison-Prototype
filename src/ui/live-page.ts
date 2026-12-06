@@ -1,4 +1,4 @@
-import type { WhisperEngine } from "../engines/whisper/whisper-engine";
+import type { LocalEngine } from "../engines/local/local-engine";
 import { WebSpeechLive, WhisperLive, type LiveCallbacks, type LivePhase, type LiveSession, type LiveStats } from "../live/session";
 import { LiveTranscript } from "../live/transcript";
 import { getEntry, selectDtype } from "../models/catalogue";
@@ -13,7 +13,7 @@ import { offeredVariants } from "./model-select";
 
 export interface LivePageDeps {
   store: Store<AppState>;
-  engine: WhisperEngine;
+  engine: LocalEngine;
   models: ModelManager;
   openModels(): void;
 }

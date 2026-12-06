@@ -1,4 +1,5 @@
 import type { Accuracy } from "../metrics/accuracy";
+import type { FamilyId } from "../models/families";
 import type { AppliedCapture, ClipTags, ModelId } from "../types";
 
 /** The former global backend setting, kept only to read entries and markers written while it existed. */
@@ -20,7 +21,10 @@ export interface LogEntry {
   clipId: string;
   source: "own";
   tags: ClipTags;
-  engine: "whisper-local" | "web-speech";
+  /** "whisper-local" is the value older builds wrote for what is now "local"; it is read but never written. */
+  engine: "local" | "web-speech" | "whisper-local";
+  /** The model family of local runs; absent for Web Speech and on older entries. */
+  family?: FamilyId;
   model: ModelId;
   backend: "webgpu" | "wasm" | "n/a";
   backendDetail: {
@@ -61,6 +65,11 @@ export interface LogEntry {
   accuracy: Accuracy;
   error: null | { kind: "crash" | "oom" | "timeout" | "unsupported" | "other"; message: string };
   versions: { app: string; transformers: string; onnxruntime: string; model: string; normaliser: string };
+}
+
+/** True for runs of local models, including entries written under the older "whisper-local" engine value. */
+export function isLocalEngine(e: Pick<LogEntry, "engine">): boolean {
+  return e.engine === "local" || e.engine === "whisper-local";
 }
 
 /** Error message of runs whose model download the tester declined (older entries): not a model failure. */

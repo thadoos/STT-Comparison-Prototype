@@ -1,12 +1,14 @@
 import {
   env,
   pipeline,
+  TextStreamer,
   WhisperTextStreamer,
   type AutomaticSpeechRecognitionPipeline,
   type DataType,
   type ProgressInfo,
 } from "@huggingface/transformers";
-import type { WhisperTokenizer } from "@huggingface/transformers";
+import type { PreTrainedTokenizer, WhisperTokenizer } from "@huggingface/transformers";
+import { getFamily } from "../../models/families";
 // Self-hosted ONNX Runtime files. transformers.js imports `onnxruntime-web/webgpu`, whose bundle
 // loads the asyncify variant; transformers.js would otherwise fetch these from jsDelivr.
 import ortWasmMjsUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url";
@@ -26,6 +28,7 @@ const ctx = self as unknown as DedicatedWorkerGlobalScope;
 const UNSUPPORTED_PATTERN = /WebGPU|WebAssembly|not supported/i;
 
 let pipe: AutomaticSpeechRecognitionPipeline | null = null;
+let streamerKind: "whisper" | "text" = "whisper";
 
 env.allowLocalModels = false;
 if (env.backends.onnx.wasm) {
@@ -51,6 +54,7 @@ async function disposePipe(): Promise<void> {
 
 async function load(req: LoadRequest): Promise<void> {
   await disposePipe();
+  streamerKind = getFamily(req.family).streamer;
   const wasm = env.backends.onnx.wasm;
   if (wasm) wasm.numThreads = req.numThreads;
   const start = performance.now();
@@ -70,7 +74,7 @@ async function load(req: LoadRequest): Promise<void> {
 async function transcribe(req: TranscribeRequest): Promise<void> {
   if (!pipe) throw new Error("No model loaded");
   let soFar = "";
-  const streamer = new WhisperTextStreamer(pipe.tokenizer as WhisperTokenizer, {
+  const streamerOptions = {
     skip_prompt: true,
     callback_function: (piece: string) => {
       if (piece.length === 0) return;
@@ -78,7 +82,11 @@ async function transcribe(req: TranscribeRequest): Promise<void> {
       const text = soFar.trim();
       if (text.length > 0) post({ type: "token", reqId: req.reqId, text });
     },
-  });
+  };
+  const streamer =
+    streamerKind === "whisper"
+      ? new WhisperTextStreamer(pipe.tokenizer as WhisperTokenizer, streamerOptions)
+      : new TextStreamer(pipe.tokenizer as PreTrainedTokenizer, streamerOptions);
   const start = performance.now();
   const output = (await pipe(req.audio, { ...req.options, streamer })) as { text: string };
   const generateMs = performance.now() - start;
