@@ -7,7 +7,9 @@ import type { DeviceInfo, LogEntry } from "../../src/log/schema";
 import { QueueRunner, type ReplayEngine, type RunnerStore, type RunState } from "../../src/queue/runner";
 import * as db from "../../src/store/db";
 import { clearAll, deleteClip, getInProgress, listEntries, putClip, type InProgress } from "../../src/store/db";
-import { DEFAULT_SETTINGS, DEFAULT_TAGS, type Clip, type ModelId, type Settings } from "../../src/types";
+import { NOT_DOWNLOADED } from "../../src/log/schema";
+import { variantKey, type WhisperVariant } from "../../src/models/variant";
+import { DEFAULT_SETTINGS, DEFAULT_TAGS, type Clip, type ModelId, type Settings, type WhisperVariantKey } from "../../src/types";
 
 const device: DeviceInfo = {
   userAgent: "ua", platform: "p", memoryGb: null, cores: null, webgpu: false, gpuAdapter: null, storagePersisted: false,
@@ -19,6 +21,8 @@ void _whisperIsReplay;
 
 const TINY: ModelId = "whisper-tiny.en";
 const BASE: ModelId = "whisper-base.en";
+const TV: WhisperVariantKey = "whisper-tiny.en@wasm";
+const BV: WhisperVariantKey = "whisper-base.en@wasm";
 
 function makeClip(id: string, index: number): Clip {
   return {
@@ -26,7 +30,7 @@ function makeClip(id: string, index: number): Clip {
     wav: encodeWav(new Float32Array(32000).fill(0.1), 16000),
     stats: { durationMs: 2000, peak: 0.1, rmsDbfs: -20, clipped: false, tooQuiet: false },
     capture: { echoCancellation: null, noiseSuppression: null, autoGainControl: null, sampleRate: 16000, nativeSampleRate: 48000 },
-    referenceText: "hello", tags: { ...DEFAULT_TAGS }, models: [TINY, BASE],
+    referenceText: "hello", tags: { ...DEFAULT_TAGS }, models: [TV, BV],
   };
 }
 
@@ -34,6 +38,9 @@ type Hook = (call: { n: number; model: ModelId | null; audio: Float32Array; time
 
 class FakeEngine implements ReplayEngine {
   loadedModel: ModelId | null = null;
+  get loadedVariant(): WhisperVariantKey | null {
+    return this.loadedModel && this.loadedModel !== "web-speech" && this.backend ? variantKey(this.loadedModel, this.backend) : null;
+  }
   backend: "webgpu" | "wasm" | null = null;
   dtype: Record<string, string> | null = null;
   threads: number | null = null;
@@ -47,13 +54,18 @@ class FakeEngine implements ReplayEngine {
   resetOnError = false;
   private listeners = new Map<string, ((e: SttEvent) => void)[]>();
 
-  async load(id: ModelId, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }> {
+  /** Backends of each load, in order. */
+  loadBackends: string[] = [];
+
+  async load(variant: WhisperVariant, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }> {
+    const id = variant.model;
+    this.loadBackends.push(variant.backend);
     this.calls.push(`load:${id}`);
     this.loads.push(id);
     if (this.onLoad) await this.onLoad(id);
     for (const step of this.progressSteps) onProgress?.(step, 100);
     this.loadedModel = id;
-    this.backend = "wasm";
+    this.backend = variant.backend;
     this.dtype = { encoder_model: "q8", decoder_model_merged: "q8" };
     this.threads = 4;
     return { loadMs: 123 };
@@ -83,6 +95,7 @@ class FakeEngine implements ReplayEngine {
   async unload(): Promise<void> {
     this.calls.push("unload");
     this.loadedModel = null;
+    this.backend = null;
   }
 
   on(event: "interim" | "final" | "error", cb: (e: SttEvent) => void): void {
@@ -98,42 +111,34 @@ interface Harness {
   engine: FakeEngine;
   runner: QueueRunner;
   states: RunState[];
-  confirms: ModelId[];
   recording: { value: boolean };
   settings: Settings;
 }
 
 function makeRunner(opts: {
-  cached?: (id: ModelId) => boolean;
-  confirm?: (id: ModelId) => boolean;
+  /** Whether a variant is downloaded; every variant is by default. */
+  cached?: (variant: WhisperVariantKey) => boolean;
   settings?: Partial<Settings>;
   now?: () => number;
-  backend?: "webgpu" | "wasm";
   store?: RunnerStore;
 } = {}): Harness {
   const engine = new FakeEngine();
-  const confirms: ModelId[] = [];
   const recording = { value: false };
   const settings: Settings = { ...DEFAULT_SETTINGS, ...opts.settings };
   const runner = new QueueRunner({
     engine,
     sessionId: "s1",
     device: () => device,
-    backend: () => opts.backend ?? "wasm",
     settings: () => settings,
     isRecording: () => recording.value,
-    isCached: async (id) => (opts.cached ? opts.cached(id) : false),
-    confirmDownload: async (id) => {
-      confirms.push(id);
-      return opts.confirm ? opts.confirm(id) : true;
-    },
+    isCached: async (v) => (opts.cached ? opts.cached(v) : true),
     rand: () => 0.5,
     ...(opts.now ? { now: opts.now } : {}),
     ...(opts.store ? { store: opts.store } : {}),
   });
   const states: RunState[] = [];
   runner.on("run", (s) => states.push({ ...s }));
-  return { engine, runner, states, confirms, recording, settings };
+  return { engine, runner, states, recording, settings };
 }
 
 function runToIdle(runner: QueueRunner): Promise<void> {
@@ -165,8 +170,8 @@ beforeEach(async () => {
 describe("QueueRunner", () => {
   it("processes two clips x two models with exactly two loads", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY, BASE]);
-    h.runner.enqueue(c2, [TINY, BASE]);
+    h.runner.enqueue(c1, [TV, BV]);
+    h.runner.enqueue(c2, [TV, BV]);
     await runToIdle(h.runner);
     expect(h.engine.loads).toHaveLength(2);
     expect(new Set(h.engine.loads)).toEqual(new Set([TINY, BASE]));
@@ -182,7 +187,7 @@ describe("QueueRunner", () => {
       expect(e.engine).toBe("whisper-local");
       expect(e.backend).toBe("wasm");
       expect(e.backendDetail.threads).toBe(4);
-      expect(e.backendDetail.backendPreference).toBe("auto");
+      expect(e.backendDetail.backendPreference).toBeUndefined();
       expect(e.timings.processingMs).toBe(10);
       expect(e.timings.generateMs).toBe(5);
       expect(e.timings.firstTextMs).toBe(1);
@@ -207,8 +212,8 @@ describe("QueueRunner", () => {
 
   it("first measured run after each load is preceded by a warm-up entry", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY, BASE]);
-    h.runner.enqueue(c2, [TINY, BASE]);
+    h.runner.enqueue(c1, [TV, BV]);
+    h.runner.enqueue(c2, [TV, BV]);
     await runToIdle(h.runner);
     const es = await entries();
     expect(warmups(es)).toHaveLength(2);
@@ -217,7 +222,7 @@ describe("QueueRunner", () => {
       expect(forModel[0]?.run.warmup).toBe(true);
       expect(forModel[0]?.clipId).toBe("c1");
       expect(forModel[1]?.run.warmup).toBe(false);
-      expect(forModel[1]?.timings.modelLoad).toBe("cold");
+      expect(forModel[1]?.timings.modelLoad).toBe("cached");
       expect(forModel[1]?.timings.modelLoadMs).toBe(123);
       expect(forModel[2]?.timings.modelLoad).toBe("none");
       expect(forModel[2]?.timings.modelLoadMs).toBeNull();
@@ -230,7 +235,7 @@ describe("QueueRunner", () => {
 
   it("warm-up entries log the silence's audio and no reference", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c1, [TV]);
     await runToIdle(h.runner);
     const [w] = warmups(await entries());
     expect(w?.audio).toEqual({ durationMs: 1000, peak: 0, clipped: false, tooQuiet: true, file: "" });
@@ -242,18 +247,17 @@ describe("QueueRunner", () => {
 
   it("logs modelLoad cached when the model was cached before loading", async () => {
     const h = makeRunner({ cached: () => true });
-    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c1, [TV]);
     await runToIdle(h.runner);
-    expect(h.confirms).toEqual([]);
     const [e] = measured(await entries());
     expect(e?.timings.modelLoad).toBe("cached");
   });
 
   it("already-loaded model logs modelLoad \"none\"", async () => {
     const h = makeRunner({ cached: () => true });
-    await h.engine.load(TINY);
+    await h.engine.load({ model: TINY, backend: "wasm" });
     h.engine.loads = [];
-    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c1, [TV]);
     await runToIdle(h.runner);
     expect(h.engine.loads).toEqual([]);
     const es = await entries();
@@ -263,37 +267,56 @@ describe("QueueRunner", () => {
     expect(es[0]?.timings.modelLoadMs).toBeNull();
   });
 
-  it("declined download yields error entries and continues to next model", async () => {
-    const h = makeRunner({ cached: (id) => id === TINY, confirm: (id) => id !== BASE });
-    h.runner.enqueue(c1, [TINY, BASE]);
-    h.runner.enqueue(c2, [TINY, BASE]);
+  it("a variant that is not downloaded is skipped with a Not downloaded error and never downloaded", async () => {
+    const h = makeRunner({ cached: (v) => v === TV });
+    h.runner.enqueue(c1, [TV, BV]);
+    h.runner.enqueue(c2, [TV, BV]);
     await runToIdle(h.runner);
-    expect(h.confirms).toEqual([BASE]);
     expect(h.engine.loads).toEqual([TINY]);
     const es = measured(await entries());
     const base = es.filter((e) => e.model === BASE);
     expect(base.map((e) => e.clipId)).toEqual(["c1", "c2"]);
     for (const e of base) {
-      expect(e.error).toEqual({ kind: "other", message: "Download declined" });
+      expect(e.error).toEqual({ kind: "other", message: NOT_DOWNLOADED });
       expect(e.finalText).toBe("");
+      expect(e.backend).toBe("wasm");
+      expect(e.backendDetail.dtype).toBeNull();
     }
     expect(es.filter((e) => e.model === TINY && e.error === null)).toHaveLength(2);
-    expect(h.states.filter((s) => s.model === BASE && s.status === "error")).toHaveLength(2);
+    expect(h.states.filter((s) => s.variant === BV && s.status === "error")).toHaveLength(2);
   });
 
-  it("asks to confirm a download once per model per batch", async () => {
-    const h = makeRunner({ confirm: () => true });
-    h.runner.enqueue(c1, [TINY]);
-    h.runner.enqueue(c2, [TINY]);
+  it("runs the same model on both backends as two variants with their own loads", async () => {
+    const TG: WhisperVariantKey = "whisper-tiny.en@webgpu";
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TV, TG]);
+    h.runner.enqueue(c2, [TG]);
     await runToIdle(h.runner);
-    expect(h.confirms).toEqual([TINY]);
+    expect(h.engine.loads).toEqual([TINY, TINY]);
+    expect([...h.engine.loadBackends].sort()).toEqual(["wasm", "webgpu"]);
+    const es = measured(await entries());
+    expect(es.filter((e) => e.backend === "webgpu").map((e) => e.clipId)).toEqual(["c1", "c2"]);
+    expect(es.filter((e) => e.backend === "wasm").map((e) => e.clipId)).toEqual(["c1"]);
+    expect(new Set(es.map((e) => e.run.order))).toEqual(new Set([0, 1]));
+  });
+
+  it("a model loaded on the other backend is reloaded for this variant", async () => {
+    const h = makeRunner();
+    await h.engine.load({ model: TINY, backend: "webgpu" });
+    h.engine.loads = [];
+    h.runner.enqueue(c1, [TV]);
+    await runToIdle(h.runner);
+    expect(h.engine.loads).toEqual([TINY]);
+    expect(h.engine.loadedVariant).toBe(TV);
+    const [e] = measured(await entries());
+    expect(e?.timings.modelLoad).toBe("cached");
   });
 
   it("clip enqueued mid-batch waits for next batch", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY, BASE]);
+    h.runner.enqueue(c1, [TV, BV]);
     h.engine.onTranscribe = ({ n }) => {
-      if (n === 1) h.runner.enqueue(c3, [TINY, BASE]); // during the first measured run
+      if (n === 1) h.runner.enqueue(c3, [TV, BV]); // during the first measured run
     };
     await runToIdle(h.runner);
     const es = measured(await entries());
@@ -314,8 +337,8 @@ describe("QueueRunner", () => {
 
   it("concurrentRecording true when isRecording returns true", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY]);
-    h.runner.enqueue(c2, [TINY]);
+    h.runner.enqueue(c1, [TV]);
+    h.runner.enqueue(c2, [TV]);
     // Recording starts during the c1 run (true only at its end) and is still on for c2 (true at start).
     h.engine.onTranscribe = ({ n }) => {
       if (n === 1) h.recording.value = true;
@@ -330,7 +353,7 @@ describe("QueueRunner", () => {
 
   it("concurrentRecording false when not recording", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c1, [TV]);
     await runToIdle(h.runner);
     const es = await entries();
     expect(es.every((e) => e.run.concurrentRecording === false)).toBe(true);
@@ -338,10 +361,10 @@ describe("QueueRunner", () => {
 
   it("timeout error is logged and next run reloads", async () => {
     // Cached once downloaded by the first load.
-    const h: Harness = makeRunner({ cached: (id) => h.engine.loads.includes(id) });
-    h.runner.enqueue(c1, [TINY]);
-    h.runner.enqueue(c2, [TINY]);
-    h.runner.enqueue(c3, [TINY]);
+    const h: Harness = makeRunner();
+    h.runner.enqueue(c1, [TV]);
+    h.runner.enqueue(c2, [TV]);
+    h.runner.enqueue(c3, [TV]);
     const timeouts: number[] = [];
     h.engine.onTranscribe = ({ n, timeoutMs }) => {
       timeouts.push(timeoutMs);
@@ -371,7 +394,7 @@ describe("QueueRunner", () => {
 
   it("non-EngineError exceptions are logged as kind other", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c1, [TV]);
     h.engine.onTranscribe = ({ n }) => {
       if (n === 1) throw new Error("boom");
     };
@@ -382,7 +405,7 @@ describe("QueueRunner", () => {
 
   it("uses the timeout multiplier for long clips", async () => {
     const h = makeRunner({ settings: { timeoutMinMs: 1000, timeoutMultiplier: 3 } });
-    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c1, [TV]);
     const timeouts: number[] = [];
     h.engine.onTranscribe = ({ timeoutMs }) => void timeouts.push(timeoutMs);
     await runToIdle(h.runner);
@@ -391,9 +414,9 @@ describe("QueueRunner", () => {
 
   it("removed clip is skipped", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY]);
-    h.runner.enqueue(c2, [TINY]);
-    h.runner.enqueue(c3, [TINY]);
+    h.runner.enqueue(c1, [TV]);
+    h.runner.enqueue(c2, [TV]);
+    h.runner.enqueue(c3, [TV]);
     h.runner.remove("c2");
     await deleteClip("c3");
     await runToIdle(h.runner);
@@ -403,8 +426,8 @@ describe("QueueRunner", () => {
 
   it("in-progress marker is cleared after each run", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY]);
-    h.runner.enqueue(c2, [TINY]);
+    h.runner.enqueue(c1, [TV]);
+    h.runner.enqueue(c2, [TV]);
     const markers: (string | null)[] = [];
     h.engine.onTranscribe = async ({ n }) => {
       const m = await getInProgress();
@@ -424,7 +447,7 @@ describe("QueueRunner", () => {
 
   it("emits loading progress, interim text and done states", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c1, [TV]);
     await runToIdle(h.runner);
     const statuses = h.states.map((s) => s.status);
     expect(statuses[0]).toBe("queued");
@@ -436,8 +459,8 @@ describe("QueueRunner", () => {
 
   it("ignores duplicate enqueues and web-speech, and start is idempotent", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY, "web-speech"]);
-    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c1, [TV, "web-speech"]);
+    h.runner.enqueue(c1, [TV]);
     let idles = 0;
     let starts = 0;
     h.runner.on("idle", () => idles++);
@@ -455,7 +478,7 @@ describe("QueueRunner", () => {
 
   it("unloads after the batch when the setting is on", async () => {
     const h = makeRunner({ settings: { unloadAfterBatch: true } });
-    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c1, [TV]);
     await runToIdle(h.runner);
     expect(h.engine.calls.at(-1)).toBe("unload");
     expect(h.engine.loadedModel).toBeNull();
@@ -463,7 +486,7 @@ describe("QueueRunner", () => {
 
   it("uses the stored reference text at run time", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c1, [TV]);
     await putClip({ ...c1, referenceText: "goodbye" });
     await runToIdle(h.runner);
     const [e] = measured(await entries());
@@ -472,9 +495,9 @@ describe("QueueRunner", () => {
 
   it("clipIndex is the clip's position within the batch across model selections", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY]);
-    h.runner.enqueue(c2, [BASE]);
-    h.runner.enqueue(c3, [TINY, BASE]);
+    h.runner.enqueue(c1, [TV]);
+    h.runner.enqueue(c2, [BV]);
+    h.runner.enqueue(c3, [TV, BV]);
     await runToIdle(h.runner);
     const es = await entries();
     const idx = (model: ModelId) => es.filter((e) => e.model === model).map((e) => [e.clipId, e.run.warmup, e.run.clipIndex]);
@@ -484,7 +507,7 @@ describe("QueueRunner", () => {
 
   it("marker during load and warm-up records the clip about to run", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c2, [TINY]);
+    h.runner.enqueue(c2, [TV]);
     const seen: (string | null)[] = [];
     h.engine.onLoad = async () => void seen.push((await getInProgress())?.clipId ?? null);
     await runToIdle(h.runner);
@@ -495,9 +518,9 @@ describe("QueueRunner", () => {
 
   it("remove() during a running batch skips that clip's remaining runs", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY, BASE]);
-    h.runner.enqueue(c2, [TINY, BASE]);
-    h.runner.enqueue(c3, [TINY, BASE]);
+    h.runner.enqueue(c1, [TV, BV]);
+    h.runner.enqueue(c2, [TV, BV]);
+    h.runner.enqueue(c3, [TV, BV]);
     h.engine.onTranscribe = ({ n }) => {
       if (n === 1) h.runner.remove("c2"); // during the first measured run (c1)
     };
@@ -507,13 +530,13 @@ describe("QueueRunner", () => {
       `${TINY}:c1`, `${TINY}:c3`, `${BASE}:c1`, `${BASE}:c3`,
     ]);
     // Loading the next model does not announce the removed clip.
-    expect(h.states.some((s) => s.clipId === "c2" && s.model === BASE && s.status === "loading")).toBe(false);
+    expect(h.states.some((s) => s.clipId === "c2" && s.variant === BV && s.status === "loading")).toBe(false);
   });
 
   it("load failure logs errors for that model's clips and continues to the next model", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY, BASE]);
-    h.runner.enqueue(c2, [TINY, BASE]);
+    h.runner.enqueue(c1, [TV, BV]);
+    h.runner.enqueue(c2, [TV, BV]);
     h.engine.onLoad = (id) => {
       if (id === TINY) throw new EngineError("oom", "Out of memory while loading");
     };
@@ -524,14 +547,14 @@ describe("QueueRunner", () => {
       ["c1", false, "oom", 0],
       ["c2", false, "oom", 1],
     ]);
-    expect(tiny.every((e) => e.backend === "n/a" && e.timings.modelLoadMs === null)).toBe(true);
+    expect(tiny.every((e) => e.backend === "wasm" && e.backendDetail.dtype === null && e.timings.modelLoadMs === null)).toBe(true);
     expect(measured(es).filter((e) => e.model === BASE && e.error === null)).toHaveLength(2);
     expect(await getInProgress()).toBeNull();
   });
 
-  it("declined download leaves no marker", async () => {
-    const h = makeRunner({ confirm: () => false });
-    h.runner.enqueue(c1, [TINY]);
+  it("a variant that is not downloaded leaves no marker", async () => {
+    const h = makeRunner({ cached: () => false });
+    h.runner.enqueue(c1, [TV]);
     await runToIdle(h.runner);
     expect(await getInProgress()).toBeNull();
   });
@@ -539,8 +562,8 @@ describe("QueueRunner", () => {
   it("warm-up failure that resets the engine retries one reload and warm-up", async () => {
     const h = makeRunner();
     h.engine.resetOnError = true;
-    h.runner.enqueue(c1, [TINY]);
-    h.runner.enqueue(c2, [TINY]);
+    h.runner.enqueue(c1, [TV]);
+    h.runner.enqueue(c2, [TV]);
     h.engine.onTranscribe = ({ n }) => {
       if (n === 0) throw new EngineError("timeout", "No result after 60000 ms"); // first warm-up
     };
@@ -554,14 +577,14 @@ describe("QueueRunner", () => {
       ["c2", false, null],
     ]);
     expect(es[2]?.timings.modelLoadMs).toBe(123);
-    expect(es[2]?.timings.modelLoad).toBe("cold");
+    expect(es[2]?.timings.modelLoad).toBe("cached");
   });
 
   it("repeated warm-up failure fails that model's clips without load attribution and continues", async () => {
     const h = makeRunner();
     h.engine.resetOnError = true;
-    h.runner.enqueue(c1, [TINY, BASE]);
-    h.runner.enqueue(c2, [TINY, BASE]);
+    h.runner.enqueue(c1, [TV, BV]);
+    h.runner.enqueue(c2, [TV, BV]);
     h.engine.onTranscribe = ({ model }) => {
       if (model === TINY) throw new EngineError("crash", "Worker crashed");
     };
@@ -595,7 +618,7 @@ describe("QueueRunner", () => {
         t += 40;
         onProgress?.(loaded, total);
       });
-    h.runner.enqueue(c1, [TINY]);
+    h.runner.enqueue(c1, [TV]);
     await runToIdle(h.runner);
     // t = 40, 80, ... 400: emits at 0 (start), 120, 240, 360, and the final 100%.
     expect(h.states.filter((s) => s.status === "loading").map((s) => s.progress)).toEqual([0, 0.3, 0.6, 0.9, 1]);
@@ -606,8 +629,8 @@ describe("QueueRunner", () => {
     h.runner.on("run", () => {
       throw new Error("ui bug");
     });
-    h.runner.enqueue(c1, [TINY]);
-    h.runner.enqueue(c2, [TINY]);
+    h.runner.enqueue(c1, [TV]);
+    h.runner.enqueue(c2, [TV]);
     await runToIdle(h.runner);
     expect(measured(await entries())).toHaveLength(2);
     expect(await getInProgress()).toBeNull();
@@ -615,8 +638,8 @@ describe("QueueRunner", () => {
 
   it("marker phase moves from load to warmup to run, with load attribution on the run", async () => {
     const h = makeRunner();
-    h.runner.enqueue(c1, [TINY]);
-    h.runner.enqueue(c2, [TINY]);
+    h.runner.enqueue(c1, [TV]);
+    h.runner.enqueue(c2, [TV]);
     const seen: (Partial<InProgress> | null)[] = [];
     const snap = async () => {
       const m = await getInProgress();
@@ -629,7 +652,7 @@ describe("QueueRunner", () => {
     expect(seen).toEqual([
       { clipId: "c1", phase: "load", dtype: null, threads: null, modelLoad: "none", modelLoadMs: null },
       { clipId: "c1", phase: "warmup", dtype, threads: 4, modelLoad: "none", modelLoadMs: null },
-      { clipId: "c1", phase: "run", dtype, threads: 4, modelLoad: "cold", modelLoadMs: 123 },
+      { clipId: "c1", phase: "run", dtype, threads: 4, modelLoad: "cached", modelLoadMs: 123 },
       { clipId: "c2", phase: "run", dtype, threads: 4, modelLoad: "none", modelLoadMs: null },
     ]);
     const m = await getInProgress();
@@ -648,35 +671,38 @@ describe("QueueRunner", () => {
       },
     };
     const h = makeRunner({ store });
-    h.runner.enqueue(c1, [TINY, BASE]);
-    h.runner.enqueue(c2, [TINY, BASE]);
+    h.runner.enqueue(c1, [TV, BV]);
+    h.runner.enqueue(c2, [TV, BV]);
     await runToIdle(h.runner);
     expect(await getInProgress()).toBeNull();
-    const final = new Map(h.states.map((s) => [`${s.clipId}:${s.model}`, s.status]));
+    const final = new Map(h.states.map((s) => [`${s.clipId}:${s.variant}`, s.status]));
     expect([...final.values()].every((st) => st === "error")).toBe(true);
     expect(final.size).toBe(4);
     expect(h.runner.isRunning).toBe(false);
   });
 
-  it("entries and the in-progress marker carry the backend preference", async () => {
-    const h = makeRunner({ settings: { backend: "wasm" } });
-    h.runner.enqueue(c1, [TINY]);
-    const seen: (string | undefined)[] = [];
-    h.engine.onLoad = async () => void seen.push((await getInProgress())?.backendPreference);
+  it("entries no longer carry a backend preference; the marker names the variant", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, [TV]);
+    const seen: (Partial<InProgress> | null)[] = [];
+    h.engine.onLoad = async () => {
+      const m = await getInProgress();
+      seen.push(m && { variant: m.variant, model: m.model, backend: m.backend, backendPreference: m.backendPreference });
+    };
     await runToIdle(h.runner);
-    expect(seen).toEqual(["wasm"]);
+    expect(seen).toEqual([{ variant: TV, model: TINY, backend: "wasm", backendPreference: undefined }]);
     const es = await entries();
     expect(es.length).toBeGreaterThan(0);
-    for (const e of es) expect(e.backendDetail.backendPreference).toBe("wasm");
+    for (const e of es) expect(e.backendDetail).not.toHaveProperty("backendPreference");
   });
 
-  it("a pre-load marker on a webgpu device records webgpu", async () => {
-    const h = makeRunner({ backend: "webgpu" });
-    h.runner.enqueue(c1, [TINY]);
+  it("a pre-load marker for a WebGPU variant records webgpu", async () => {
+    const h = makeRunner();
+    h.runner.enqueue(c1, ["whisper-tiny.en@webgpu"]);
     const seen: (string | null)[] = [];
     h.engine.onLoad = async () => void seen.push((await getInProgress())?.backend ?? null);
     await runToIdle(h.runner);
-    expect(h.engine.backend).toBe("wasm"); // the fake loads on wasm; the marker predates the load
     expect(seen).toEqual(["webgpu"]);
+    expect(h.engine.backend).toBe("webgpu");
   });
 });

@@ -1,7 +1,8 @@
+import { legacyBackend } from "../device/backends";
 import type { DetectedBackend } from "../device/device-info";
 import type { DeviceInfo, LogEntry } from "../log/schema";
 import type { RunState } from "../queue/runner";
-import type { Clip, ModelId, Settings } from "../types";
+import type { Clip, Settings, VariantKey, WhisperBackend, WhisperVariantKey } from "../types";
 
 export interface Store<S> {
   get(): S;
@@ -58,18 +59,19 @@ export interface AppState {
   sessionId: string;
   settings: Settings;
   device: DeviceInfo | null;
-  /** The backend model files, sizes and cache checks are for: the detected one after the tester's preference. */
-  backend: DetectedBackend | null;
-  /** What the browser and device offer, whatever the preference. */
+  /** What the browser and device offer (WebGPU availability, shader-f16); null until detected. */
   backendDetected: DetectedBackend | null;
   clips: Clip[];
-  /** Keyed by `${clipId}:${model}`. */
+  /** Keyed by `runKey(clipId, variant)`. */
   runs: Record<string, RunState>;
   entries: { key: number; entry: LogEntry }[];
   recording: boolean;
   level: number;
   elapsedMs: number;
-  modelStates: Record<ModelId, ModelState>;
+  /** Download state per Whisper variant: each backend needs its own files. */
+  modelStates: Record<WhisperVariantKey, ModelState>;
+  /** True once the cache has been checked, so "not downloaded" is known rather than assumed. */
+  modelStatesReady: boolean;
   storage: { usage: number; quota: number } | null;
   webSpeechSupported: boolean;
   /** Live Web Speech text for the clip being recorded. */
@@ -85,6 +87,11 @@ export interface AppState {
   liveActive: boolean;
 }
 
-export function runKey(clipId: string, model: ModelId): string {
-  return `${clipId}:${model}`;
+export function runKey(clipId: string, variant: VariantKey): string {
+  return `${clipId}:${variant}`;
+}
+
+/** Backend for stored data that names a model without one (see `legacyBackend`). */
+export function legacyOf(s: Pick<AppState, "backendDetected">): WhisperBackend {
+  return legacyBackend(s.backendDetected);
 }

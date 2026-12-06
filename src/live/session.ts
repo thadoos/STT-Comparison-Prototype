@@ -1,7 +1,8 @@
 import { WebSpeechEngine } from "../engines/web-speech/web-speech-engine";
 import type { WhisperEngine } from "../engines/whisper/whisper-engine";
 import { getEntry } from "../models/catalogue";
-import type { CaptureSettings, ModelId } from "../types";
+import { BACKEND_LABELS, variantKey, type WhisperVariant } from "../models/variant";
+import type { CaptureSettings, WhisperVariantKey } from "../types";
 import { isHallucination, shouldDecode, toDbfs, type AudioMeasure } from "./filter";
 import { LIVE_RATE, MicStream } from "./mic-stream";
 import { DecodeScheduler, type DecodeJob, type DecodeOutcome } from "./scheduler";
@@ -60,9 +61,10 @@ export function micErrorMessage(err: unknown): string {
 
 export interface WhisperLiveDeps {
   engine: WhisperEngine;
-  modelId: ModelId;
+  /** The model and the backend it runs on. */
+  variant: WhisperVariant;
   capture: CaptureSettings;
-  isCached(id: ModelId): Promise<boolean>;
+  isCached(variant: WhisperVariantKey): Promise<boolean>;
   /** Decode timeout for audio of this length (the queue's timeout rule). */
   timeoutMs(durationMs: number): number;
 }
@@ -96,17 +98,17 @@ export class WhisperLive implements LiveSession {
   ) {}
 
   async start(): Promise<void> {
-    const { engine, modelId } = this.deps;
-    const label = getEntry(modelId).label;
+    const { engine, variant } = this.deps;
+    const label = `${getEntry(variant.model).label} (${BACKEND_LABELS[variant.backend]})`;
     this.state = "loading";
     this.cb.phase("loading", null);
     try {
-      if (!(await this.deps.isCached(modelId))) {
+      if (!(await this.deps.isCached(variantKey(variant.model, variant.backend)))) {
         this.end(`${label} is not downloaded. Download it in Models first.`);
         return;
       }
       if (this.isStopping()) return this.end(null);
-      const { loadMs } = await engine.load(modelId, (loaded, total) => {
+      const { loadMs } = await engine.load(variant, (loaded, total) => {
         if (this.state === "loading") this.cb.phase("loading", total > 0 ? Math.min(1, loaded / total) : null);
       });
       this.cb.stats({ loadMs });

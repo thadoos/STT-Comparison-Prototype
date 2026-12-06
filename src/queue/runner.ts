@@ -2,22 +2,25 @@ import { decodeWav } from "../audio/wav";
 import type { SttEvent } from "../engines/types";
 import { EngineError, type TranscribeOptions, type TranscribeResult } from "../engines/whisper/whisper-engine";
 import { buildEntry, WARMUP_AUDIO } from "../log/entry";
-import { DOWNLOAD_DECLINED, type DeviceInfo, type LogEntry } from "../log/schema";
+import { NOT_DOWNLOADED, type DeviceInfo, type LogEntry } from "../log/schema";
 import { getEntry } from "../models/catalogue";
+import { isWhisperVariantKey, whisperVariantOf, type WhisperVariant } from "../models/variant";
 import * as db from "../store/db";
 import type { InProgress, RunPhase } from "../store/db";
-import type { Clip, ModelId, Settings } from "../types";
+import type { Clip, ModelId, Settings, VariantKey, WhisperBackend, WhisperModelId, WhisperVariantKey } from "../types";
 import { planBatch, type PendingRun } from "./order";
 
-export { DOWNLOAD_DECLINED };
+export { NOT_DOWNLOADED };
 
 /** The surface of `WhisperEngine` the runner drives. */
 export interface ReplayEngine {
   readonly loadedModel: ModelId | null;
-  readonly backend: "webgpu" | "wasm" | null;
+  /** The loaded model and backend as a variant key, or null. */
+  readonly loadedVariant: WhisperVariantKey | null;
+  readonly backend: WhisperBackend | null;
   readonly dtype: Record<string, string> | null;
   readonly threads: number | null;
-  load(id: ModelId, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }>;
+  load(variant: WhisperVariant, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }>;
   transcribe(audio: Float32Array, opts: TranscribeOptions): Promise<TranscribeResult>;
   unload(): Promise<void>;
   on(event: "interim" | "final" | "error", cb: (e: SttEvent) => void): void;
@@ -33,12 +36,10 @@ export interface QueueRunnerOptions {
   engine: ReplayEngine;
   sessionId: string;
   device: () => DeviceInfo;
-  /** Backend detected at startup; used for the in-progress marker before the engine has loaded a model. */
-  backend: () => "webgpu" | "wasm";
   settings: () => Settings;
   isRecording: () => boolean;
-  isCached: (id: ModelId) => Promise<boolean>;
-  confirmDownload: (id: ModelId) => Promise<boolean>;
+  /** Whether the variant's files are downloaded. Runs never download: a missing variant is skipped. */
+  isCached: (variant: WhisperVariantKey) => Promise<boolean>;
   rand?: () => number;
   /** Clock for progress throttling; defaults to `performance.now`. */
   now?: () => number;
@@ -48,7 +49,7 @@ export interface QueueRunnerOptions {
 
 export interface RunState {
   clipId: string;
-  model: ModelId;
+  variant: VariantKey;
   status: "queued" | "loading" | "running" | "done" | "error";
   interimText: string;
   entry?: LogEntry;
@@ -58,16 +59,18 @@ export interface RunState {
 type EntryError = LogEntry["error"];
 type LoadInfo = { loadMs: number; modelLoad: "cold" | "cached" };
 
-interface ModelContext {
+interface VariantContext {
   batchId: string;
   order: number;
-  model: ModelId;
+  variant: WhisperVariantKey;
+  model: WhisperModelId;
+  backend: WhisperBackend;
   modelVersion: string;
   /** Clip id to its position within the batch (by recorded index). */
   clipIndexOf: Map<string, number>;
 }
 
-interface RunContext extends ModelContext {
+interface RunContext extends VariantContext {
   clipIndex: number;
   clip: Clip;
 }
@@ -82,7 +85,7 @@ const WARMUP_DURATION_MS = WARMUP_AUDIO.durationMs;
 const PROGRESS_INTERVAL_MS = 100;
 /** Error kinds after which the engine has reset its worker and the model must be reloaded. */
 const RESET_KINDS: readonly string[] = ["timeout", "crash", "oom"];
-/** One reload and warm-up retry per model per batch when the warm-up resets the engine. */
+/** One reload and warm-up retry per variant per batch when the warm-up resets the engine. */
 const WARMUP_RETRIES = 1;
 const NO_TIMINGS: Omit<LogEntry["timings"], "rtf"> = {
   firstTextMs: null,
@@ -97,8 +100,8 @@ function toEntryError(err: unknown): NonNullable<EntryError> {
   return { kind: "other", message: err instanceof Error ? err.message : String(err) };
 }
 
-function runId(clipId: string, model: ModelId): string {
-  return `${clipId}\u0000${model}`;
+function runId(clipId: string, variant: VariantKey): string {
+  return `${clipId}\u0000${variant}`;
 }
 
 function countRevisions(events: LogEntry["events"]): number {
@@ -114,7 +117,8 @@ function countRevisions(events: LogEntry["events"]): number {
 }
 
 /**
- * Runs queued clips through local replay models, model by model (spec section 11).
+ * Runs queued clips through local Whisper variants (a model on one backend), variant by variant
+ * (spec section 11). Runs never download models: a variant whose files are missing is skipped.
  * Each batch takes every pending run; runs enqueued during a batch wait for the next one.
  */
 export class QueueRunner {
@@ -155,14 +159,14 @@ export class QueueRunner {
     else this.idleListeners.add(cb as () => void);
   }
 
-  /** Queues `clip` for each replay model in `models`. A run already pending is not added twice. */
-  enqueue(clip: Clip, models: ModelId[]): void {
-    for (const model of models) {
-      if (getEntry(model).mode !== "replay") continue;
-      const key = runId(clip.id, model);
+  /** Queues `clip` for each Whisper variant in `variants` (Web Speech is skipped). A run already pending is not added twice. */
+  enqueue(clip: Clip, variants: readonly VariantKey[]): void {
+    for (const variant of variants) {
+      if (!isWhisperVariantKey(variant)) continue;
+      const key = runId(clip.id, variant);
       if (this.pending.has(key)) continue;
-      this.pending.set(key, { clipId: clip.id, clipIndex: clip.index, model });
-      this.emitRun({ clipId: clip.id, model, status: "queued", interimText: "" });
+      this.pending.set(key, { clipId: clip.id, clipIndex: clip.index, variant });
+      this.emitRun({ clipId: clip.id, variant, status: "queued", interimText: "" });
     }
   }
 
@@ -220,24 +224,25 @@ export class QueueRunner {
     this.unfinished.clear();
     for (const run of runs) {
       if (this.cancelled.has(run.clipId)) continue;
-      this.emitRun({ clipId: run.clipId, model: run.model, status: "error", interimText: "" });
+      this.emitRun({ clipId: run.clipId, variant: run.variant, status: "error", interimText: "" });
     }
   }
 
   private async runBatch(batch: PendingRun[]): Promise<void> {
     this.unfinished.clear();
-    for (const run of batch) this.unfinished.set(runId(run.clipId, run.model), run);
+    for (const run of batch) this.unfinished.set(runId(run.clipId, run.variant), run);
     const batchId = crypto.randomUUID();
-    const plan = planBatch(batch, this.opts.engine.loadedModel, this.rand);
+    const plan = planBatch(batch, this.opts.engine.loadedVariant, this.rand);
     const recorded = new Map<string, number>();
     for (const run of batch) recorded.set(run.clipId, run.clipIndex);
     const clipIndexOf = new Map(
       [...recorded.entries()].sort((a, b) => a[1] - b[1]).map(([clipId], i) => [clipId, i] as const),
     );
-    for (const [order, { model, clipIds }] of plan.entries()) {
+    for (const [order, { variant, clipIds }] of plan.entries()) {
+      const { model, backend } = whisperVariantOf(variant);
       const cat = getEntry(model);
       const modelVersion = `${cat.repo ?? ""}@${cat.revision ?? ""}`;
-      await this.runModel({ batchId, order, model, modelVersion, clipIndexOf }, clipIds);
+      await this.runVariant({ batchId, order, variant, model, backend, modelVersion, clipIndexOf }, clipIds);
     }
     if (this.opts.settings().unloadAfterBatch) {
       try {
@@ -250,18 +255,17 @@ export class QueueRunner {
     }
   }
 
-  private mustLoad(model: ModelId): boolean {
-    return this.opts.engine.loadedModel !== model || this.needsReload;
+  /** The same model loaded on the other backend is a different variant and must be loaded. */
+  private mustLoad(variant: WhisperVariantKey): boolean {
+    return this.opts.engine.loadedVariant !== variant || this.needsReload;
   }
 
-  private async runModel(mc: ModelContext, clipIds: string[]): Promise<void> {
-    const { model } = mc;
-    if (this.mustLoad(model)) {
-      const cached = await this.opts.isCached(model);
-      if (!cached && !(await this.opts.confirmDownload(model))) {
-        await this.failRemaining(mc, clipIds, 0, { kind: "other", message: DOWNLOAD_DECLINED });
-        return;
-      }
+  private async runVariant(mc: VariantContext, clipIds: string[]): Promise<void> {
+    const { variant } = mc;
+    // Downloads happen only in the Models panel; a variant deleted since its clips were recorded is skipped.
+    if (this.mustLoad(variant) && !(await this.opts.isCached(variant))) {
+      await this.failRemaining(mc, clipIds, 0, { kind: "other", message: NOT_DOWNLOADED });
+      return;
     }
 
     let warmupRetries = WARMUP_RETRIES;
@@ -273,12 +277,12 @@ export class QueueRunner {
       const startedAt = new Date().toISOString();
 
       let load: LoadInfo | null = null;
-      if (this.mustLoad(model)) {
+      if (this.mustLoad(variant)) {
         for (;;) {
           // Written before load and warm-up so a tab crash there is still recovered, naming the phase.
           await this.setMarker(ctx, "load", startedAt);
           try {
-            load = await this.loadModel(model, clipIds.slice(i));
+            load = await this.loadVariant(mc, clipIds.slice(i));
           } catch (err) {
             await this.failRemaining(mc, clipIds, i, toEntryError(err));
             return;
@@ -304,12 +308,12 @@ export class QueueRunner {
     await this.store.setInProgress({
       sessionId: this.opts.sessionId,
       clipId: ctx.clip.id,
+      variant: ctx.variant,
       model: ctx.model,
       batchId: ctx.batchId,
       order: ctx.order,
       clipIndex: ctx.clipIndex,
-      backend: engine.backend ?? this.opts.backend(),
-      backendPreference: this.opts.settings().backend,
+      backend: ctx.backend,
       startedAt,
       revision: ctx.modelVersion,
       phase,
@@ -321,18 +325,19 @@ export class QueueRunner {
     });
   }
 
-  private async loadModel(model: ModelId, clipIds: string[]): Promise<LoadInfo> {
+  private async loadVariant(mc: VariantContext, clipIds: string[]): Promise<LoadInfo> {
     const { engine } = this.opts;
+    const { variant, model, backend } = mc;
     let last = this.now();
     const emitProgress = (progress: number) => {
       for (const clipId of clipIds) {
-        if (!this.cancelled.has(clipId)) this.emitRun({ clipId, model, status: "loading", interimText: "", progress });
+        if (!this.cancelled.has(clipId)) this.emitRun({ clipId, variant, status: "loading", interimText: "", progress });
       }
     };
-    const cached = await this.opts.isCached(model);
+    const cached = await this.opts.isCached(variant);
     emitProgress(0);
     // `load` of the already loaded id is a no-op, so a forced reload disposes first.
-    // Loading a different model disposes the current one inside the engine.
+    // Loading a different variant disposes the current one inside the engine.
     if (this.needsReload && engine.loadedModel !== null) {
       try {
         await engine.unload();
@@ -341,7 +346,7 @@ export class QueueRunner {
       }
     }
     this.needsReload = false;
-    const { loadMs } = await engine.load(model, (loaded, total) => {
+    const { loadMs } = await engine.load({ model, backend }, (loaded, total) => {
       const progress = total > 0 ? Math.min(1, loaded / total) : 0;
       const t = this.now();
       if (progress < 1 && t - last < PROGRESS_INTERVAL_MS) return;
@@ -390,12 +395,12 @@ export class QueueRunner {
   /** The in-progress marker must already be set; it is cleared here. */
   private async measuredRun(ctx: RunContext, load: LoadInfo | null): Promise<void> {
     const { engine } = this.opts;
-    const { clip, model } = ctx;
+    const { clip, variant } = ctx;
     const settings = this.opts.settings();
     const durationMs = clip.stats.durationMs;
     const timeoutMs = Math.max(settings.timeoutMinMs, settings.timeoutMultiplier * durationMs);
     const timestamp = new Date().toISOString();
-    const state: RunState = { clipId: clip.id, model, status: "running", interimText: "" };
+    const state: RunState = { clipId: clip.id, variant, status: "running", interimText: "" };
     this.emitRun(state);
     const recordingAtStart = this.opts.isRecording();
     const collector: Collector = { events: [], state };
@@ -431,11 +436,11 @@ export class QueueRunner {
   }
 
   /**
-   * Logs `error` for every remaining clip of the model from position `from` in `clipIds` on
-   * (download declined, load failed or warm-up failed twice), then clears the in-progress marker.
+   * Logs `error` for every remaining clip of the variant from position `from` in `clipIds` on
+   * (not downloaded, load failed or warm-up failed twice), then clears the in-progress marker.
    */
   private async failRemaining(
-    mc: ModelContext,
+    mc: VariantContext,
     clipIds: string[],
     from: number,
     error: NonNullable<EntryError>,
@@ -458,7 +463,7 @@ export class QueueRunner {
         },
       );
       await this.store.addEntry(entry);
-      this.emitRun({ clipId, model: mc.model, status: "error", interimText: "", entry });
+      this.emitRun({ clipId, variant: mc.variant, status: "error", interimText: "", entry });
     }
     await this.store.setInProgress(null);
   }
@@ -483,13 +488,13 @@ export class QueueRunner {
       clip: ctx.clip,
       model: ctx.model,
       engine: "whisper-local",
-      backend: r.notLoaded ? "n/a" : (engine.backend ?? "n/a"),
+      // The variant's backend, also for runs that never loaded, so every entry groups with its variant.
+      backend: ctx.backend,
       backendDetail: {
         dtype: r.notLoaded ? null : engine.dtype,
         threads: r.notLoaded ? null : engine.threads,
         crossOriginIsolated: globalThis.crossOriginIsolated === true,
         processing: null,
-        backendPreference: this.opts.settings().backend,
       },
       mode: "replay",
       device: this.opts.device(),
@@ -538,7 +543,7 @@ export class QueueRunner {
 
   /** Listener errors are logged and never stop the queue. */
   private emitRun(s: RunState): void {
-    if (s.status === "done" || s.status === "error") this.unfinished.delete(runId(s.clipId, s.model));
+    if (s.status === "done" || s.status === "error") this.unfinished.delete(runId(s.clipId, s.variant));
     for (const cb of this.runListeners) {
       try {
         cb({ ...s });

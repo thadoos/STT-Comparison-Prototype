@@ -1,13 +1,14 @@
-import type { ModelId } from "../types";
+import type { WhisperVariantKey } from "../types";
 
 export interface PendingRun {
   clipId: string;
   clipIndex: number;
-  model: ModelId;
+  /** The run target: a Whisper model on one backend. */
+  variant: WhisperVariantKey;
 }
 
-export interface PlannedModel {
-  model: ModelId;
+export interface PlannedVariant {
+  variant: WhisperVariantKey;
   clipIds: string[];
 }
 
@@ -22,24 +23,29 @@ export function shuffle<T>(xs: readonly T[], rand: () => number): T[] {
 }
 
 /**
- * Groups pending runs by model, shuffles the model order, then moves the already loaded model
- * (if it is in the batch) to the front so it is not reloaded. Clips within a model run in recorded order.
+ * Groups pending runs by variant (model and backend), shuffles the variant order, then moves the
+ * already loaded variant (if it is in the batch) to the front so it is not reloaded. The same model
+ * loaded on the other backend does not count as loaded. Clips within a variant run in recorded order.
  */
-export function planBatch(pending: readonly PendingRun[], loaded: ModelId | null, rand: () => number): PlannedModel[] {
-  const groups = new Map<ModelId, PendingRun[]>();
+export function planBatch(
+  pending: readonly PendingRun[],
+  loaded: WhisperVariantKey | null,
+  rand: () => number,
+): PlannedVariant[] {
+  const groups = new Map<WhisperVariantKey, PendingRun[]>();
   for (const p of pending) {
-    const g = groups.get(p.model);
+    const g = groups.get(p.variant);
     if (g) g.push(p);
-    else groups.set(p.model, [p]);
+    else groups.set(p.variant, [p]);
   }
-  const models = shuffle([...groups.keys()], rand);
-  const loadedAt = loaded === null ? -1 : models.indexOf(loaded);
+  const variants = shuffle([...groups.keys()], rand);
+  const loadedAt = loaded === null ? -1 : variants.indexOf(loaded);
   if (loadedAt > 0) {
-    models.splice(loadedAt, 1);
-    models.unshift(loaded as ModelId);
+    variants.splice(loadedAt, 1);
+    variants.unshift(loaded as WhisperVariantKey);
   }
-  return models.map((model) => ({
-    model,
-    clipIds: [...(groups.get(model) ?? [])].sort((a, b) => a.clipIndex - b.clipIndex).map((p) => p.clipId),
+  return variants.map((variant) => ({
+    variant,
+    clipIds: [...(groups.get(variant) ?? [])].sort((a, b) => a.clipIndex - b.clipIndex).map((p) => p.clipId),
   }));
 }
