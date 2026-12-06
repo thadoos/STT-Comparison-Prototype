@@ -1,18 +1,7 @@
-export type ModelId =
-  | "whisper-tiny.en"
-  | "whisper-base.en"
-  | "whisper-small.en"
-  | "whisper-medium.en"
-  | "whisper-large-v3-turbo"
-  | "web-speech";
-export const MODEL_IDS: readonly ModelId[] = [
-  "whisper-tiny.en",
-  "whisper-base.en",
-  "whisper-small.en",
-  "whisper-medium.en",
-  "whisper-large-v3-turbo",
-  "web-speech",
-];
+import type { ModelId } from "./models/catalogue";
+
+export type { ModelId };
+export { MODEL_IDS } from "./models/catalogue";
 /** Local models: every catalogue model except Web Speech. */
 export type LocalModelId = Exclude<ModelId, "web-speech">;
 /** The two backends a local model can run on. Each needs its own model files. */

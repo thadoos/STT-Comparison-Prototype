@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LogEntry } from "../../src/log/schema";
+import { CATALOGUE, MODEL_IDS } from "../../src/models/catalogue";
 import {
   cleanSelection,
   entryVariantKey,
@@ -8,6 +9,7 @@ import {
   migrateClipModels,
   parseVariantKey,
   selectableVariants,
+  shortModelLabel,
   sortVariants,
   VARIANT_KEYS,
   variantKey,
@@ -32,7 +34,7 @@ describe("variant keys", () => {
   });
 
   it("lists every Whisper model on both backends, WebGPU first, then Web Speech", () => {
-    expect(LOCAL_VARIANT_KEYS).toHaveLength(10);
+    expect(LOCAL_VARIANT_KEYS).toHaveLength(2 * (CATALOGUE.length - 1));
     expect(VARIANT_KEYS.slice(0, 2)).toEqual(["whisper-tiny.en@webgpu", "whisper-tiny.en@wasm"]);
     expect(VARIANT_KEYS.at(-1)).toBe("web-speech");
     for (const k of VARIANT_KEYS) expect(parseVariantKey(k)).not.toBeNull();
@@ -50,6 +52,24 @@ describe("variant keys", () => {
     expect(variantParts("whisper-tiny.en@webgpu")).toEqual({ name: "tiny.en", backend: "WebGPU" });
     expect(variantParts("web-speech")).toEqual({ name: "Web Speech", backend: null });
     expect(variantShortLabel("whisper-base.en@wasm")).toBe("base.en WASM");
+  });
+});
+
+describe("catalogue-derived ids", () => {
+  it("MODEL_IDS lists the catalogue ids in order and labels come from the entries", () => {
+    expect(MODEL_IDS).toEqual(CATALOGUE.map((e) => e.id));
+    for (const e of CATALOGUE) expect(shortModelLabel(e.id)).toBe(e.shortLabel);
+  });
+
+  it("ignores model ids this build does not know", () => {
+    expect(parseVariantKey("moonshine-x@wasm")).toBeNull();
+    expect(isVariantKey("moonshine-x@wasm")).toBe(false);
+    expect(migrateClipModels(["moonshine-x", "moonshine-x@wasm", "whisper-tiny.en@wasm"], "wasm")).toEqual([
+      "whisper-tiny.en@wasm",
+    ]);
+    const unknown = { model: "moonshine-x", backend: "wasm" } as unknown as Pick<LogEntry, "model" | "backend">;
+    expect(() => sortVariants([entryVariantKey(unknown, "wasm")])).not.toThrow();
+    expect(sortVariants([entryVariantKey(unknown, "wasm")])).toEqual([]);
   });
 });
 

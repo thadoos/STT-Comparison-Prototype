@@ -1,4 +1,5 @@
 import type { LogEntry } from "../log/schema";
+import { getEntry } from "./catalogue";
 import {
   MODEL_IDS,
   LOCAL_BACKENDS,
@@ -73,8 +74,7 @@ export function modelOf(key: VariantKey): ModelId {
 
 /** "tiny.en", "large-v3-turbo", "Web Speech". */
 export function shortModelLabel(id: ModelId): string {
-  if (id === "web-speech") return "Web Speech";
-  return id.replace(/^whisper-/, "");
+  return getEntry(id).shortLabel;
 }
 
 /** Short model name and backend tag (null for Web Speech), for chips and compact rows. */

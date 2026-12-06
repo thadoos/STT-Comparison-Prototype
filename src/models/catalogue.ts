@@ -1,8 +1,9 @@
-import type { ModelId, LocalBackend } from "../types";
+import type { LocalBackend } from "../types";
 import { getFamily, type FamilyId, type ModelFamily } from "./families";
 
-export interface CatalogueEntry {
-  id: ModelId;
+/** The shape every catalogue entry satisfies; `ModelId` is derived from the entries below. */
+interface CatalogueEntryBase {
+  id: string;
   label: string;
   /** Local models only: the family that decides dtype, files and generate options. */
   family?: FamilyId;
@@ -24,7 +25,11 @@ export interface CatalogueEntry {
   approxSizeMb: { webgpu: number; wasm: number; webgpuF16?: number } | null;
 }
 
-export const CATALOGUE: CatalogueEntry[] = [
+export interface CatalogueEntry extends CatalogueEntryBase {
+  id: ModelId;
+}
+
+const ENTRIES = [
   {
     id: "whisper-tiny.en",
     label: "Whisper tiny.en",
@@ -95,7 +100,14 @@ export const CATALOGUE: CatalogueEntry[] = [
     mode: "live-only",
     approxSizeMb: null,
   },
-];
+] as const satisfies readonly CatalogueEntryBase[];
+
+/** Every model id, derived from the catalogue so adding an entry is the only step. */
+export type ModelId = (typeof ENTRIES)[number]["id"];
+
+export const CATALOGUE: readonly CatalogueEntry[] = ENTRIES;
+
+export const MODEL_IDS: readonly ModelId[] = ENTRIES.map((e) => e.id);
 
 export function getEntry(id: ModelId): CatalogueEntry {
   const entry = CATALOGUE.find((e) => e.id === id);
