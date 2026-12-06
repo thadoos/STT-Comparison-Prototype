@@ -219,7 +219,7 @@ describe("moonshine family", () => {
     expect(moonshine.id).toBe("moonshine");
     expect(moonshine.label).toBe("Moonshine");
     expect(moonshine.streamer).toBe("text");
-    expect(moonshine.maxClipMs).toBe(60000);
+    expect(moonshine.maxClipMs).toBe(30000);
   });
   it("lists tiny and base as local replay models", () => {
     const ids = CATALOGUE.filter((e) => e.family === "moonshine").map((e) => e.id);
@@ -240,8 +240,8 @@ describe("moonshine family", () => {
     ]);
   });
   it("sets no language, task, timestamps or chunking, only a token budget scaled to the clip", () => {
-    const o = getFamily("moonshine").generateOptions(getEntry("moonshine-tiny"), 40000);
-    expect(o).toEqual({ max_new_tokens: 260 });
+    const o = getFamily("moonshine").generateOptions(getEntry("moonshine-tiny"), 25000);
+    expect(o).toEqual({ max_new_tokens: 163 });
   });
   it("gives very short clips a usable token budget instead of zero", () => {
     const o = moonshine.generateOptions(getEntry("moonshine-tiny"), 500);

@@ -77,8 +77,9 @@ function whisperLike(id: FamilyId, label: string): ModelFamily {
 /**
  * Moonshine (transformers.js 4.3.2): the pipeline decodes the whole clip in one pass, with no
  * chunking and no language, task or timestamp options. Its own token budget (floor(seconds) * 6)
- * is zero for clips under a second, so the budget is set here. The clip limit is conservative: the
- * model is trained on clips well under a minute and output degrades past that.
+ * is zero for clips under a second, so the budget is set here. Measured in the browser on varied
+ * speech (WASM): both models stay near 5 percent WER at 32 s, but at 48 s moonshine-tiny reaches
+ * 35 percent and loops by 52 s. The limit is 30 s, the same window as Whisper.
  */
 const MOONSHINE_TOKENS_PER_SECOND = 6.5;
 const MOONSHINE_MIN_TOKENS = 8;
@@ -87,7 +88,7 @@ const moonshine: ModelFamily = {
   id: "moonshine",
   label: "Moonshine",
   streamer: "text",
-  maxClipMs: 60000,
+  maxClipMs: 30000,
   generateOptions(entry, durationMs) {
     const budget = Math.ceil((durationMs / 1000) * MOONSHINE_TOKENS_PER_SECOND);
     return { ...entry.generate, max_new_tokens: Math.max(MOONSHINE_MIN_TOKENS, budget) };

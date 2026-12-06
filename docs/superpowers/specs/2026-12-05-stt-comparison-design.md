@@ -66,7 +66,7 @@ The prototype fails, even if it works, if:
 | Whisper large-v3-turbo | `onnx-community/whisper-large-v3-turbo` | Multilingual. Force `language: "en"`, `task: "transcribe"`. Likely desktop WebGPU only. |
 | Distil-Whisper small.en | `onnx-community/distil-small.en` | Same Whisper pipeline and file layout. |
 | Distil-Whisper large-v3.5 | `onnx-community/distil-large-v3.5-ONNX` | Multilingual vocabulary. Force `language: "en"`, `task: "transcribe"`. Desktop WebGPU class. |
-| Moonshine tiny | `onnx-community/moonshine-tiny-ONNX` | English only. No chunking: clips over 60 s are rejected as `unsupported`. |
+| Moonshine tiny | `onnx-community/moonshine-tiny-ONNX` | English only. No chunking: clips over 30 s are rejected as `unsupported`. |
 | Moonshine base | `onnx-community/moonshine-base-ONNX` | As Moonshine tiny. |
 | Web Speech API | n/a | Live only. |
 

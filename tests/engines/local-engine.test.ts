@@ -115,10 +115,10 @@ describe("LocalEngine clip limits", () => {
     const engine = new LocalEngine();
     await loadOn(engine, MOON_WASM);
     const sent = (): number => (FakeWorker.instances.flatMap((w) => w.posted as Posted[]).filter((m) => m.type === "transcribe")).length;
-    const err = await engine.transcribe(new Float32Array(16000), { durationMs: 61000, timeoutMs: 1000 }).catch((e: unknown) => e);
+    const err = await engine.transcribe(new Float32Array(16000), { durationMs: 31000, timeoutMs: 1000 }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(EngineError);
     expect((err as EngineError).kind).toBe("unsupported");
-    expect((err as EngineError).message).toMatch(/60 s/);
+    expect((err as EngineError).message).toMatch(/30 s/);
     expect(sent()).toBe(0);
     expect(engine.loadedVariant).toBe("moonshine-tiny@wasm");
   });
@@ -127,11 +127,11 @@ describe("LocalEngine clip limits", () => {
     stubNoGpu();
     const engine = new LocalEngine();
     await loadOn(engine, MOON_WASM);
-    const p = engine.transcribe(new Float32Array(16000), { durationMs: 60000, timeoutMs: 1000 });
+    const p = engine.transcribe(new Float32Array(16000), { durationMs: 30000, timeoutMs: 1000 });
     await flush();
     const posted = latestWorker().posted[latestWorker().posted.length - 1] as Posted & { options?: Record<string, unknown> };
     expect(posted.type).toBe("transcribe");
-    expect(posted.options).toEqual({ max_new_tokens: 390 });
+    expect(posted.options).toEqual({ max_new_tokens: 195 });
     reply({ type: "result", text: "hello", generateMs: 5 });
     await expect(p).resolves.toMatchObject({ text: "hello" });
   });
