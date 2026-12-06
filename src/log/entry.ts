@@ -2,6 +2,7 @@ import { computeAccuracy, isSuspectEmpty, werPunctOf } from "../metrics/accuracy
 import { CATALOGUE } from "../models/catalogue";
 import { NORMALISER_VERSION } from "../metrics/normalise";
 import { APP_VERSION, ONNXRUNTIME_VERSION, TRANSFORMERS_VERSION } from "../version";
+import type { ResourceUsage } from "../metrics/resource-probe";
 import type { Clip, ModelId } from "../types";
 import type { DeviceInfo, LogEntry } from "./schema";
 
@@ -21,6 +22,8 @@ export interface BuildEntryInput {
   output: LogEntry["output"];
   error: LogEntry["error"];
   modelVersion: string;
+  /** Measured page cost of the run, when taken. */
+  resources?: ResourceUsage;
   /** Overrides the clip's audio fields (warm-up entries describe the synthetic silence). */
   audio?: LogEntry["audio"];
   /** Overrides the clip's reference text (warm-up entries have none). */
@@ -78,6 +81,7 @@ export function buildEntry(input: BuildEntryInput): LogEntry {
     events: input.events,
     finalText: input.finalText,
     timings: { ...input.timings, rtf },
+    ...(input.resources ? { resources: input.resources } : {}),
     output: { ...input.output, suspectEmpty: isSuspectEmpty(input.finalText) },
     accuracy: computeAccuracy(referenceText, input.finalText),
     error: input.error,

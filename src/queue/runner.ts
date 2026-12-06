@@ -3,6 +3,7 @@ import type { SttEvent } from "../engines/types";
 import { EngineError, type TranscribeOptions, type TranscribeResult } from "../engines/local/local-engine";
 import { buildEntry, WARMUP_AUDIO } from "../log/entry";
 import { NOT_DOWNLOADED, type DeviceInfo, type LogEntry } from "../log/schema";
+import type { ResourceProbe, ResourceUsage } from "../metrics/resource-probe";
 import { getEntry } from "../models/catalogue";
 import { isLocalVariantKey, localVariantOf, type LocalVariant } from "../models/variant";
 import * as db from "../store/db";
@@ -45,6 +46,8 @@ export interface QueueRunnerOptions {
   now?: () => number;
   /** Defaults to the IndexedDB store. */
   store?: RunnerStore;
+  /** Starts measuring the page's memory, lag and CPU pressure around a measured run. Off when absent. */
+  probe?: () => ResourceProbe;
 }
 
 export interface RunState {
@@ -407,16 +410,21 @@ export class QueueRunner {
     this.current = collector;
     let result: TranscribeResult | null = null;
     let error: EntryError = null;
+    let probe: ResourceProbe | null = null;
     try {
       const { pcm } = decodeWav(await clip.wav.arrayBuffer());
+      probe = this.opts.probe?.() ?? null;
       result = await engine.transcribe(pcm, { durationMs, timeoutMs });
     } catch (err) {
       error = this.handleRunError(err);
     } finally {
       this.current = null;
     }
+    // Measuring must never fail the run it describes.
+    const resources = await probe?.stop().catch(() => undefined);
     const entry = this.entry(ctx, {
       warmup: false,
+      ...(resources ? { resources } : {}),
       timestamp,
       concurrentRecording: recordingAtStart || this.opts.isRecording(),
       events: collector.events,
@@ -479,6 +487,7 @@ export class QueueRunner {
       load: LoadInfo | null;
       error: EntryError;
       notLoaded?: boolean;
+      resources?: ResourceUsage;
     },
   ): LogEntry {
     const { engine } = this.opts;
@@ -523,6 +532,7 @@ export class QueueRunner {
       },
       error: r.error,
       modelVersion: ctx.modelVersion,
+      ...(r.resources ? { resources: r.resources } : {}),
       ...(r.warmup ? { audio: WARMUP_AUDIO, referenceText: "" } : {}),
     });
   }

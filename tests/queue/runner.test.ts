@@ -4,6 +4,7 @@ import { encodeWav } from "../../src/audio/wav";
 import { EngineError, type LocalEngine } from "../../src/engines/local/local-engine";
 import type { SttEvent } from "../../src/engines/types";
 import type { DeviceInfo, LogEntry } from "../../src/log/schema";
+import type { ResourceProbe, ResourceUsage } from "../../src/metrics/resource-probe";
 import { QueueRunner, type ReplayEngine, type RunnerStore, type RunState } from "../../src/queue/runner";
 import * as db from "../../src/store/db";
 import { clearAll, deleteClip, getInProgress, listEntries, putClip, type InProgress } from "../../src/store/db";
@@ -121,6 +122,7 @@ function makeRunner(opts: {
   settings?: Partial<Settings>;
   now?: () => number;
   store?: RunnerStore;
+  probe?: () => ResourceProbe;
 } = {}): Harness {
   const engine = new FakeEngine();
   const recording = { value: false };
@@ -135,6 +137,7 @@ function makeRunner(opts: {
     rand: () => 0.5,
     ...(opts.now ? { now: opts.now } : {}),
     ...(opts.store ? { store: opts.store } : {}),
+    ...(opts.probe ? { probe: opts.probe } : {}),
   });
   const states: RunState[] = [];
   runner.on("run", (s) => states.push({ ...s }));
@@ -209,6 +212,43 @@ describe("QueueRunner", () => {
     const done = h.states.filter((s) => s.status === "done");
     expect(done).toHaveLength(4);
     expect(done.every((s) => s.entry !== undefined)).toBe(true);
+  });
+
+  describe("resource measurements", () => {
+    const usage: ResourceUsage = {
+      heapStartMb: 10, heapPeakMb: 30, heapEndMb: 20, uaMemoryStartMb: null, uaMemoryEndMb: null,
+      longTaskCount: 2, longTaskTotalMs: 140, longTaskMaxMs: 90, maxDriftMs: 120, slowFrames: 3,
+      worstFrameMs: 110, cpuPressurePeak: "fair", hiddenMs: 0,
+    };
+
+    it("logs the probe's result on each measured run, not on warm-ups, and measures once per run", async () => {
+      let started = 0;
+      const h = makeRunner({ probe: () => (started++, { stop: async () => usage }) });
+      h.runner.enqueue(c1, [TV]);
+      h.runner.enqueue(c2, [TV]);
+      await runToIdle(h.runner);
+      const es = await entries();
+      expect(measured(es).map((e) => e.resources)).toEqual([usage, usage]);
+      expect(warmups(es).every((e) => e.resources === undefined)).toBe(true);
+      expect(started).toBe(2);
+    });
+
+    it("still logs the run when the probe fails", async () => {
+      const h = makeRunner({ probe: () => ({ stop: async () => Promise.reject(new Error("probe broke")) }) });
+      h.runner.enqueue(c1, [TV]);
+      await runToIdle(h.runner);
+      const [e] = measured(await entries());
+      expect(e?.error).toBeNull();
+      expect(e?.finalText).toBe("hello");
+      expect(e?.resources).toBeUndefined();
+    });
+
+    it("leaves entries without resources when no probe is configured", async () => {
+      const h = makeRunner();
+      h.runner.enqueue(c1, [TV]);
+      await runToIdle(h.runner);
+      expect(measured(await entries())[0]?.resources).toBeUndefined();
+    });
   });
 
   it("first measured run after each load is preceded by a warm-up entry", async () => {

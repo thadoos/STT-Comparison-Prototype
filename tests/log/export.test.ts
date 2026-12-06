@@ -70,6 +70,20 @@ describe("toCsv", () => {
     expect(header.split(",")).toContain("timings.processingMs");
     expect(header.split(",")).toContain("accuracy.wer");
   });
+  it("exports the resource measurements as columns and leaves them empty for older entries", () => {
+    const resources = {
+      heapStartMb: 10, heapPeakMb: 30, heapEndMb: 20, uaMemoryStartMb: 500, uaMemoryEndMb: 650,
+      longTaskCount: 2, longTaskTotalMs: 140, longTaskMaxMs: 90, maxDriftMs: 120, slowFrames: 3,
+      worstFrameMs: 110, cpuPressurePeak: "fair" as const, hiddenMs: 0,
+    };
+    const rows = parseCsv(toCsv([{ ...makeEntry(), resources }, makeEntry()]));
+    const at = (row: string[] | undefined, col: string) => row?.[CSV_COLUMNS.indexOf(col)];
+    expect(at(rows[1], "resources.heapPeakMb")).toBe("30");
+    expect(at(rows[1], "resources.maxDriftMs")).toBe("120");
+    expect(at(rows[1], "resources.cpuPressurePeak")).toBe("fair");
+    expect(at(rows[1], "resources.uaMemoryEndMb")).toBe("650");
+    expect(at(rows[2], "resources.maxDriftMs")).toBe("");
+  });
   it("has accuracy.werPunct right after accuracy.wer", () => {
     expect(CSV_COLUMNS.indexOf("accuracy.werPunct")).toBe(CSV_COLUMNS.indexOf("accuracy.wer") + 1);
     const clip = makeClip(1, "What time is it?");
@@ -113,7 +127,13 @@ describe("toCsv", () => {
     expect(row[CSV_COLUMNS.indexOf("error.message")]).toBe("bad");
   });
   it("column list covers every leaf of a fully populated entry", () => {
-    const entry = makeEntry({ error: { kind: "other", message: "m" } });
+    const entry: LogEntry = {
+      ...makeEntry({ error: { kind: "other", message: "m" } }),
+      resources: {
+        heapStartMb: 1, heapPeakMb: 1, heapEndMb: 1, uaMemoryStartMb: 1, uaMemoryEndMb: 1, longTaskCount: 1,
+        longTaskTotalMs: 1, longTaskMaxMs: 1, maxDriftMs: 1, slowFrames: 1, worstFrameMs: 1, cpuPressurePeak: "fair", hiddenMs: 0,
+      },
+    };
     const found: string[] = [];
     leaves(entry, "", found);
     expect([...CSV_COLUMNS].sort()).toEqual(found.sort());

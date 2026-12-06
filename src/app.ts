@@ -15,6 +15,7 @@ import {
   LOCAL_VARIANT_KEYS,
 } from "./models/variant";
 import { unprocessedRuns } from "./queue/pending";
+import { browserProbeEnv, startResourceProbe } from "./metrics/resource-probe";
 import { QueueRunner, type RunState } from "./queue/runner";
 import { createStore, legacyOf, runKey, type AppState, type ModelState, type Store } from "./state/store";
 import * as db from "./store/db";
@@ -122,6 +123,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     settings: () => store.get().settings,
     isRecording: () => store.get().recording,
     isCached: (variant) => models.isCached(variant),
+    probe: () => startResourceProbe(browserProbeEnv()),
     store: {
       getClip: async (id) => (deleted.has(id) ? undefined : db.getClip(id)),
       addEntry,

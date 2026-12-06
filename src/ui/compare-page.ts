@@ -5,6 +5,7 @@ import { legacyOf, type AppState, type Store } from "../state/store";
 import { formatDuration, h, setChildren, uid } from "./dom";
 import { CONDITION_LABELS, TYPE_LABELS } from "./clip-list";
 import { backendLabels, bestModels, cellView, totalsText } from "./compare-logic";
+import { createResourcesView } from "./resources-view";
 import { clipHash } from "./route";
 
 const METRICS: { id: MatrixMetric; label: string; /** Visible text when it differs from `label`. */ short?: string }[] = [
@@ -17,6 +18,13 @@ const METRICS: { id: MatrixMetric; label: string; /** Visible text when it diffe
 
 /** Remembered for the session; the page is created once but a re-created page keeps the choice. */
 let chosenMetric: MatrixMetric = "wer";
+
+type CompareView = "results" | "resources";
+const VIEWS: { id: CompareView; label: string }[] = [
+  { id: "results", label: "Results" },
+  { id: "resources", label: "Memory and lag" },
+];
+let chosenView: CompareView = "results";
 
 export interface ComparePageOptions {
   /** Called when a row is clicked. Defaults to navigating to the clip hash. */
@@ -236,16 +244,31 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
     );
   }
 
-  const root = h(
+  const resultsView = h("div", { class: "compare-results" }, toolbar, filter, emptyNoClips, emptyNotProcessed, emptyFiltered, wrap);
+  const resourcesView = createResourcesView(store);
+  const viewName = uid("view");
+  const viewInputs = new Map<CompareView, HTMLInputElement>();
+  const showView = (): void => {
+    resultsView.hidden = chosenView !== "results";
+    resourcesView.hidden = chosenView !== "resources";
+    for (const [id, input] of viewInputs) input.checked = id === chosenView;
+  };
+  const viewSwitch = h(
     "div",
-    { class: "compare-page" },
-    toolbar,
-    filter,
-    emptyNoClips,
-    emptyNotProcessed,
-    emptyFiltered,
-    wrap,
+    { class: "segmented compare-views", role: "radiogroup", "aria-label": "Compare view" },
+    ...VIEWS.map((v) => {
+      const input = h("input", { type: "radio", name: viewName, value: v.id, class: "visually-hidden" });
+      input.addEventListener("change", () => {
+        if (!input.checked) return;
+        chosenView = v.id;
+        showView();
+      });
+      viewInputs.set(v.id, input);
+      return h("label", { class: "segment" }, input, h("span", null, v.label));
+    }),
   );
+  const root = h("div", { class: "compare-page" }, viewSwitch, resultsView, resourcesView);
+  showView();
   render(store.get(), true);
   store.subscribe((s) => render(s));
   return root;

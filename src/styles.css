@@ -2390,3 +2390,20 @@ tbody th {
 .queue-toolbar .button {
   margin-left: auto;
 }
+
+.compare-views {
+  margin-bottom: 12px;
+}
+
+.resources-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.resources-table th[scope="col"]:not(:first-child) {
+  text-align: right;
+}
+
+.resources-table th[scope="col"]:first-child {
+  text-align: left;
+}

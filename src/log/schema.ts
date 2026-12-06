@@ -1,4 +1,5 @@
 import type { Accuracy } from "../metrics/accuracy";
+import type { ResourceUsage } from "../metrics/resource-probe";
 import type { FamilyId } from "../models/families";
 import type { AppliedCapture, ClipTags, ModelId } from "../types";
 
@@ -61,6 +62,8 @@ export interface LogEntry {
     modelLoadMs: number | null;
     modelLoad: "cold" | "cached" | "none";
   };
+  /** What the run cost the page (memory, lag, CPU pressure); absent on older entries and where not measured. */
+  resources?: ResourceUsage;
   output: { interimCount: number; revisions: number; confidence: number | null; suspectEmpty: boolean };
   accuracy: Accuracy;
   error: null | { kind: "crash" | "oom" | "timeout" | "unsupported" | "other"; message: string };

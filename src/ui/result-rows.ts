@@ -1,5 +1,6 @@
 import type { LogEntry } from "../log/schema";
 import { werPunctOf } from "../metrics/accuracy";
+import { resourceLine } from "../metrics/resource-summary";
 import { getEntry } from "../models/catalogue";
 import { BACKEND_LABELS, entryVariantKey, variantOf, variantParts, variantShortLabel, VARIANT_KEYS } from "../models/variant";
 import type { RunState } from "../queue/runner";
@@ -218,6 +219,7 @@ export function renderRow(row: RowData, ctx: RowContext): HTMLElement {
           )
         : null,
       v.detail ? h("span", { class: "result-detail" }, v.detail) : null,
+      row.entry?.resources && !row.entry.run.warmup ? h("span", { class: "result-detail result-resources" }, resourceLine(row.entry.resources)) : null,
     ),
     actionsFor(row, ctx),
   );
