@@ -104,7 +104,7 @@ export class LocalEngine implements SttEngine {
       }
       if (this.loadedModel === id && this.backend === device) return { loadMs: 0 };
       const dtype = selectDtype(id, device, this.detected.hasShaderF16);
-      const threads = device === "wasm" ? wasmThreads() : null;
+      const threads = device === "wasm" ? Math.min(wasmThreads(), getFamily(entry.family).maxWasmThreads ?? Infinity) : null;
       const files = new Map<string, { loaded: number; total: number }>();
       // WASM memory never shrinks: every load runs in a fresh worker (spawned lazily by request()).
       this.terminateWorker();

@@ -38,9 +38,10 @@ async function disposeModel(): Promise<void> {
 
 async function load(req: LoadRequest): Promise<void> {
   await disposeModel();
-  // The plain build hangs with threads inside a worker; it only runs two small graphs, so one thread.
+  // Session creation hangs for any thread count above one inside a worker (observed with the 652 MB
+  // int8 encoder on both ONNX Runtime builds, in dev and production), so everything runs on one thread.
   ort.env.wasm.numThreads = 1;
-  const encoderOrt = await loadEncoderOrt(req.numThreads);
+  const encoderOrt = await loadEncoderOrt(1);
   const start = performance.now();
   const cache = await caches.open(CACHE_NAME);
   const bytes = new Map<string, Uint8Array>();

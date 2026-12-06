@@ -11,6 +11,8 @@ export interface ModelFamily {
   streamer: "whisper" | "text" | "none";
   /** Longest clip the family transcribes in one pass; longer clips are rejected as unsupported. */
   maxClipMs?: number;
+  /** Cap on WebAssembly threads, for runtimes that cannot use more inside a worker. */
+  maxWasmThreads?: number;
   selectDtype(size: "small" | "large", backend: LocalBackend, hasShaderF16: boolean): Record<string, string>;
   /** `largeData` marks an fp32 encoder stored with a separate `.onnx_data` weights file. */
   requiredFiles(dtype: Record<string, string>, opts: { largeData: boolean }): string[];
@@ -118,6 +120,8 @@ const parakeet: ModelFamily = {
   runtime: "parakeet",
   streamer: "none",
   maxClipMs: 30000,
+  // Creating the encoder session hangs with more than one thread inside a worker.
+  maxWasmThreads: 1,
   selectDtype(_size, backend) {
     const dtype = backend === "wasm" ? "int8" : "fp32";
     return { encoder_model: dtype, decoder_model_merged: dtype };

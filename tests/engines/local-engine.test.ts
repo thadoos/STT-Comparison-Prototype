@@ -83,7 +83,7 @@ function stubNoGpu(): void {
   vi.stubGlobal("navigator", {});
 }
 
-type Posted = { type: string; reqId: number; device?: string; dtype?: Record<string, string>; family?: string };
+type Posted = { type: string; reqId: number; device?: string; dtype?: Record<string, string>; family?: string; numThreads?: number };
 
 function latestWorker(): FakeWorker {
   const w = FakeWorker.instances[FakeWorker.instances.length - 1];
@@ -298,6 +298,18 @@ describe("LocalEngine worker routing", () => {
     await loadOn(engine, TINY_WASM);
     expect(FakeWorker.instances[1]?.terminated).toBe(true);
     expect(urlOf(2)).toContain("local.worker");
+  });
+
+  it("reports one WASM thread for Parakeet and the configured threads for the other families", async () => {
+    vi.stubGlobal("navigator", { hardwareConcurrency: 8 });
+    vi.stubGlobal("crossOriginIsolated", true);
+    const engine = new LocalEngine();
+    await loadOn(engine, TINY_WASM);
+    expect(engine.threads).toBe(4);
+    expect(loadPosts().at(-1)).toMatchObject({ numThreads: 4 });
+    await loadOn(engine, PARAKEET_WASM);
+    expect(engine.threads).toBe(1);
+    expect(loadPosts().at(-1)).toMatchObject({ numThreads: 1 });
   });
 
   it("rejects a Parakeet clip over 30 s without sending it to the worker", async () => {
