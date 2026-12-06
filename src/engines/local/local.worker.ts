@@ -54,7 +54,7 @@ async function disposePipe(): Promise<void> {
 
 async function load(req: LoadRequest): Promise<void> {
   await disposePipe();
-  streamerKind = getFamily(req.family).streamer;
+  streamerKind = getFamily(req.family).streamer === "whisper" ? "whisper" : "text";
   const wasm = env.backends.onnx.wasm;
   if (wasm) wasm.numThreads = req.numThreads;
   const start = performance.now();

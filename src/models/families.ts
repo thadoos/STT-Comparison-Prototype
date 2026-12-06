@@ -1,12 +1,14 @@
 import type { LocalBackend } from "../types";
 
-export type FamilyId = "whisper" | "distil-whisper" | "moonshine";
+export type FamilyId = "whisper" | "distil-whisper" | "moonshine" | "parakeet";
 
 export interface ModelFamily {
   id: FamilyId;
   label: string;
-  /** Which transformers.js streamer reports partial text while the model decodes. */
-  streamer: "whisper" | "text";
+  /** Which worker runs the family: the transformers.js pipeline or the raw onnxruntime-web Parakeet worker. */
+  runtime: "transformers" | "parakeet";
+  /** Which transformers.js streamer reports partial text while the model decodes ("none" outside transformers.js). */
+  streamer: "whisper" | "text" | "none";
   /** Longest clip the family transcribes in one pass; longer clips are rejected as unsupported. */
   maxClipMs?: number;
   selectDtype(size: "small" | "large", backend: LocalBackend, hasShaderF16: boolean): Record<string, string>;
@@ -61,6 +63,7 @@ function whisperLike(id: FamilyId, label: string): ModelFamily {
     ...encoderDecoder,
     id,
     label,
+    runtime: "transformers",
     streamer: "whisper",
     generateOptions(entry, durationMs) {
       const options: Record<string, unknown> = { ...entry.generate };
@@ -87,6 +90,7 @@ const moonshine: ModelFamily = {
   ...encoderDecoder,
   id: "moonshine",
   label: "Moonshine",
+  runtime: "transformers",
   streamer: "text",
   maxClipMs: 30000,
   generateOptions(entry, durationMs) {
@@ -95,10 +99,44 @@ const moonshine: ModelFamily = {
   },
 };
 
+/**
+ * Parakeet TDT 0.6B v3 (istupakov ONNX export) runs on onnxruntime-web in its own worker. The
+ * encoder window is about 35 s, so clips are limited to 30 s like Moonshine. WebGPU uses the fp32
+ * encoder (graph plus external weights); WASM uses int8. Files sit at the repo root.
+ */
+const PARAKEET_SUFFIX: Record<string, string> = { fp32: "", int8: ".int8" };
+
+function parakeetSuffix(dtype: string): string {
+  const s = PARAKEET_SUFFIX[dtype];
+  if (s === undefined) throw new Error(`Unsupported dtype: ${dtype}`);
+  return s;
+}
+
+const parakeet: ModelFamily = {
+  id: "parakeet",
+  label: "Parakeet",
+  runtime: "parakeet",
+  streamer: "none",
+  maxClipMs: 30000,
+  selectDtype(_size, backend) {
+    const dtype = backend === "wasm" ? "int8" : "fp32";
+    return { encoder_model: dtype, decoder_model_merged: dtype };
+  },
+  requiredFiles(dtype) {
+    const encoder = dtype.encoder_model ?? "fp32";
+    const decoder = dtype.decoder_model_merged ?? "fp32";
+    const files = [`encoder-model${parakeetSuffix(encoder)}.onnx`];
+    if (encoder === "fp32") files.push("encoder-model.onnx.data");
+    files.push(`decoder_joint-model${parakeetSuffix(decoder)}.onnx`, "nemo128.onnx", "vocab.txt", "config.json");
+    return files;
+  },
+  generateOptions: () => ({}),
+};
+
 const whisper = whisperLike("whisper", "Whisper");
 const distilWhisper = whisperLike("distil-whisper", "Distil-Whisper");
 
-export const FAMILIES: Record<FamilyId, ModelFamily> = { whisper, "distil-whisper": distilWhisper, moonshine };
+export const FAMILIES: Record<FamilyId, ModelFamily> = { whisper, "distil-whisper": distilWhisper, moonshine, parakeet };
 
 export function getFamily(id: FamilyId): ModelFamily {
   const family = FAMILIES[id];

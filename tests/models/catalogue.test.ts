@@ -11,7 +11,7 @@ describe("selectDtype", () => {
     expect(selectDtype("whisper-medium.en", "webgpu", true).encoder_model).toBe("fp16");
   });
   it("uses q8 everywhere on wasm", () => {
-    for (const e of CATALOGUE.filter((x) => x.engine === "local")) {
+    for (const e of CATALOGUE.filter((x) => x.engine === "local" && x.family !== "parakeet")) {
       for (const f of [true, false]) {
         expect(selectDtype(e.id, "wasm", f)).toEqual({ encoder_model: "q8", decoder_model_merged: "q8" });
       }
@@ -85,11 +85,12 @@ describe("filesToDelete", () => {
 describe("localFamilyGroups", () => {
   it("groups local models by family in catalogue order and leaves out Web Speech", () => {
     const groups = localFamilyGroups();
-    expect(groups.map((g) => g.family.label)).toEqual(["Whisper", "Distil-Whisper", "Moonshine"]);
+    expect(groups.map((g) => g.family.label)).toEqual(["Whisper", "Distil-Whisper", "Moonshine", "Parakeet"]);
     expect(groups.map((g) => g.entries.map((e) => e.id))).toEqual([
       ["whisper-tiny.en", "whisper-base.en", "whisper-small.en", "whisper-medium.en", "whisper-large-v3-turbo"],
       ["distil-small.en", "distil-large-v3.5"],
       ["moonshine-tiny", "moonshine-base"],
+      ["parakeet-tdt-0.6b-v3"],
     ]);
   });
 });

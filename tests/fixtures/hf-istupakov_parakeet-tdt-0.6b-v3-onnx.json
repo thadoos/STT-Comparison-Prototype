@@ -1,0 +1,16 @@
+{
+ "repo": "istupakov/parakeet-tdt-0.6b-v3-onnx",
+ "sha": "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+ "files": {
+  ".gitattributes": 1579,
+  "README.md": 1207,
+  "config.json": 97,
+  "decoder_joint-model.int8.onnx": 18202004,
+  "decoder_joint-model.onnx": 72520893,
+  "encoder-model.int8.onnx": 652183999,
+  "encoder-model.onnx": 41770866,
+  "encoder-model.onnx.data": 2435420160,
+  "nemo128.onnx": 139764,
+  "vocab.txt": 93939
+ }
+}

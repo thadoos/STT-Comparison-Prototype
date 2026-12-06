@@ -18,6 +18,7 @@ const FIXTURES: Partial<Record<LocalModelId, string>> = {
   "distil-large-v3.5": "onnx-community_distil-large-v3.5-ONNX",
   "moonshine-tiny": "onnx-community_moonshine-tiny-ONNX",
   "moonshine-base": "onnx-community_moonshine-base-ONNX",
+  "parakeet-tdt-0.6b-v3": "istupakov_parakeet-tdt-0.6b-v3-onnx",
 };
 
 function listing(id: LocalModelId): Listing {

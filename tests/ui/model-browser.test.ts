@@ -4,8 +4,8 @@ import { browserFamilies, familyIdOf, selectedCounts, variantStatus } from "../.
 describe("browserFamilies", () => {
   it("lists the local families in catalogue order with their models", () => {
     const f = browserFamilies(false);
-    expect(f.map((x) => x.id)).toEqual(["whisper", "distil-whisper", "moonshine"]);
-    expect(f.map((x) => x.label)).toEqual(["Whisper", "Distil-Whisper", "Moonshine"]);
+    expect(f.map((x) => x.id)).toEqual(["whisper", "distil-whisper", "moonshine", "parakeet"]);
+    expect(f.map((x) => x.label)).toEqual(["Whisper", "Distil-Whisper", "Moonshine", "Parakeet"]);
     expect(f[0]?.models.map((m) => m.id)).toEqual([
       "whisper-tiny.en",
       "whisper-base.en",

@@ -17,6 +17,8 @@ const ICONS: Record<BrowserFamilyId, Shape[]> = {
   "distil-whisper": [path("M8 9v6"), path("M12 5v14"), path("M16 9v6")],
   // A crescent moon.
   moonshine: [path("M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z")],
+  // A bird's head and beak.
+  parakeet: [path("M6 19c0-7 3-13 9-13 3 0 5 2 5 4"), path("M20 10l-3 1"), path("M15 6c-2 3-2 7-1 13")],
   // A microphone.
   "web-speech": [
     { tag: "rect", attrs: { x: "9", y: "3", width: "6", height: "11", rx: "3" } },
