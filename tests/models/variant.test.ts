@@ -13,9 +13,9 @@ import {
   variantKey,
   variantParts,
   variantShortLabel,
-  WHISPER_VARIANT_KEYS,
+  LOCAL_VARIANT_KEYS,
 } from "../../src/models/variant";
-import type { WhisperVariantKey } from "../../src/types";
+import type { LocalVariantKey } from "../../src/types";
 
 describe("variant keys", () => {
   it("formats and parses Whisper variants and Web Speech", () => {
@@ -32,7 +32,7 @@ describe("variant keys", () => {
   });
 
   it("lists every Whisper model on both backends, WebGPU first, then Web Speech", () => {
-    expect(WHISPER_VARIANT_KEYS).toHaveLength(10);
+    expect(LOCAL_VARIANT_KEYS).toHaveLength(10);
     expect(VARIANT_KEYS.slice(0, 2)).toEqual(["whisper-tiny.en@webgpu", "whisper-tiny.en@wasm"]);
     expect(VARIANT_KEYS.at(-1)).toBe("web-speech");
     for (const k of VARIANT_KEYS) expect(parseVariantKey(k)).not.toBeNull();
@@ -63,9 +63,9 @@ describe("entryVariantKey", () => {
 });
 
 describe("selectableVariants", () => {
-  const states = (cached: WhisperVariantKey[], downloading: WhisperVariantKey[] = []) =>
+  const states = (cached: LocalVariantKey[], downloading: LocalVariantKey[] = []) =>
     Object.fromEntries(
-      WHISPER_VARIANT_KEYS.map((k) => [k, { cached: cached.includes(k), downloading: downloading.includes(k) ? 0.5 : null }]),
+      LOCAL_VARIANT_KEYS.map((k) => [k, { cached: cached.includes(k), downloading: downloading.includes(k) ? 0.5 : null }]),
     );
 
   it("offers only downloaded variants, then Web Speech where supported", () => {

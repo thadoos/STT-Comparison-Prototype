@@ -2,7 +2,7 @@ import type { WhisperEngine } from "../engines/whisper/whisper-engine";
 import { WebSpeechLive, WhisperLive, type LiveCallbacks, type LivePhase, type LiveSession, type LiveStats } from "../live/session";
 import { LiveTranscript } from "../live/transcript";
 import { getEntry, selectDtype } from "../models/catalogue";
-import { BACKEND_LABELS, isWhisperVariantKey, modelOf, variantParts, whisperVariantOf } from "../models/variant";
+import { BACKEND_LABELS, isLocalVariantKey, modelOf, variantParts, localVariantOf } from "../models/variant";
 import type { AppState, Store } from "../state/store";
 import type { VariantKey } from "../types";
 import { copyToClipboard } from "./clip-actions";
@@ -228,7 +228,7 @@ export function createLivePage(deps: LivePageDeps): LivePage {
     );
     options.hidden = offered.length === 0;
     if (focused) options.querySelector<HTMLInputElement>(`input[value="${focused}"]`)?.focus();
-    modelsHint.hidden = !s.modelStatesReady || offered.some(isWhisperVariantKey);
+    modelsHint.hidden = !s.modelStatesReady || offered.some(isLocalVariantKey);
   }
 
   function renderBackend(s: AppState): void {
@@ -245,7 +245,7 @@ export function createLivePage(deps: LivePageDeps): LivePage {
     }
     backend.title = "";
     // Once loaded, the engine's own dtype; before, the one it will choose for this variant.
-    const v = whisperVariantOf(id);
+    const v = localVariantOf(id);
     const dtype =
       engine.loadedVariant === id && engine.dtype
         ? engine.dtype
@@ -439,7 +439,7 @@ export function createLivePage(deps: LivePageDeps): LivePage {
         : new WhisperLive(
             {
               engine,
-              variant: whisperVariantOf(model),
+              variant: localVariantOf(model),
               capture: s.settings.capture,
               isCached: (v) => models.isCached(v),
               timeoutMs: (durationMs) => {

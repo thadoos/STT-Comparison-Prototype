@@ -12,14 +12,14 @@ import {
   migrateClipModels,
   sortVariants,
   variantShortLabel,
-  WHISPER_VARIANT_KEYS,
+  LOCAL_VARIANT_KEYS,
 } from "./models/variant";
 import { unprocessedRuns } from "./queue/pending";
 import { QueueRunner, type RunState } from "./queue/runner";
 import { createStore, legacyOf, runKey, type AppState, type ModelState, type Store } from "./state/store";
 import * as db from "./store/db";
 import { legacySelectedModels, loadSettings, saveSettings } from "./store/settings";
-import type { Clip, ModelId, Settings, VariantKey, WhisperVariantKey } from "./types";
+import type { Clip, ModelId, Settings, VariantKey, LocalVariantKey } from "./types";
 import { createClipActions } from "./ui/clip-actions";
 import { createClipPage } from "./ui/clip-page";
 import { createComparePage } from "./ui/compare-page";
@@ -41,9 +41,9 @@ import { liveHash, parseRoute, resultsHash } from "./ui/route";
 
 const APP_TITLE = "Speech-to-Text Comparison";
 
-function initialModelStates(): Record<WhisperVariantKey, ModelState> {
-  const out = {} as Record<WhisperVariantKey, ModelState>;
-  for (const k of WHISPER_VARIANT_KEYS) out[k] = { cached: false, bytes: 0, downloading: null };
+function initialModelStates(): Record<LocalVariantKey, ModelState> {
+  const out = {} as Record<LocalVariantKey, ModelState>;
+  for (const k of LOCAL_VARIANT_KEYS) out[k] = { cached: false, bytes: 0, downloading: null };
   return out;
 }
 

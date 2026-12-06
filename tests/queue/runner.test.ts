@@ -8,8 +8,8 @@ import { QueueRunner, type ReplayEngine, type RunnerStore, type RunState } from 
 import * as db from "../../src/store/db";
 import { clearAll, deleteClip, getInProgress, listEntries, putClip, type InProgress } from "../../src/store/db";
 import { NOT_DOWNLOADED } from "../../src/log/schema";
-import { variantKey, type WhisperVariant } from "../../src/models/variant";
-import { DEFAULT_SETTINGS, DEFAULT_TAGS, type Clip, type ModelId, type Settings, type WhisperVariantKey } from "../../src/types";
+import { variantKey, type LocalVariant } from "../../src/models/variant";
+import { DEFAULT_SETTINGS, DEFAULT_TAGS, type Clip, type ModelId, type Settings, type LocalVariantKey } from "../../src/types";
 
 const device: DeviceInfo = {
   userAgent: "ua", platform: "p", memoryGb: null, cores: null, webgpu: false, gpuAdapter: null, storagePersisted: false,
@@ -21,8 +21,8 @@ void _whisperIsReplay;
 
 const TINY: ModelId = "whisper-tiny.en";
 const BASE: ModelId = "whisper-base.en";
-const TV: WhisperVariantKey = "whisper-tiny.en@wasm";
-const BV: WhisperVariantKey = "whisper-base.en@wasm";
+const TV: LocalVariantKey = "whisper-tiny.en@wasm";
+const BV: LocalVariantKey = "whisper-base.en@wasm";
 
 function makeClip(id: string, index: number): Clip {
   return {
@@ -38,7 +38,7 @@ type Hook = (call: { n: number; model: ModelId | null; audio: Float32Array; time
 
 class FakeEngine implements ReplayEngine {
   loadedModel: ModelId | null = null;
-  get loadedVariant(): WhisperVariantKey | null {
+  get loadedVariant(): LocalVariantKey | null {
     return this.loadedModel && this.loadedModel !== "web-speech" && this.backend ? variantKey(this.loadedModel, this.backend) : null;
   }
   backend: "webgpu" | "wasm" | null = null;
@@ -57,7 +57,7 @@ class FakeEngine implements ReplayEngine {
   /** Backends of each load, in order. */
   loadBackends: string[] = [];
 
-  async load(variant: WhisperVariant, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }> {
+  async load(variant: LocalVariant, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }> {
     const id = variant.model;
     this.loadBackends.push(variant.backend);
     this.calls.push(`load:${id}`);
@@ -117,7 +117,7 @@ interface Harness {
 
 function makeRunner(opts: {
   /** Whether a variant is downloaded; every variant is by default. */
-  cached?: (variant: WhisperVariantKey) => boolean;
+  cached?: (variant: LocalVariantKey) => boolean;
   settings?: Partial<Settings>;
   now?: () => number;
   store?: RunnerStore;
@@ -287,7 +287,7 @@ describe("QueueRunner", () => {
   });
 
   it("runs the same model on both backends as two variants with their own loads", async () => {
-    const TG: WhisperVariantKey = "whisper-tiny.en@webgpu";
+    const TG: LocalVariantKey = "whisper-tiny.en@webgpu";
     const h = makeRunner();
     h.runner.enqueue(c1, [TV, TG]);
     h.runner.enqueue(c2, [TG]);

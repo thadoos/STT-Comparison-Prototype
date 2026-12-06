@@ -1,6 +1,6 @@
 import { buildMatrix, formatMetric, type MatrixMetric } from "../metrics/matrix";
 import { getEntry } from "../models/catalogue";
-import { isWhisperVariantKey, modelOf } from "../models/variant";
+import { isLocalVariantKey, modelOf } from "../models/variant";
 import { legacyOf, type AppState, type Store } from "../state/store";
 import { formatDuration, h, setChildren, uid } from "./dom";
 import { CONDITION_LABELS, TYPE_LABELS } from "./clip-list";
@@ -189,7 +189,7 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
             ),
           ),
           matrix.variants.map((variant) => {
-            const waiting = isWhisperVariantKey(variant) && clip.models.includes(variant);
+            const waiting = isLocalVariantKey(variant) && clip.models.includes(variant);
             const v = cellView(metric, row.cells[variant], waiting);
             return h(
               "td",

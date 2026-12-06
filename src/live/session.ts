@@ -1,8 +1,8 @@
 import { WebSpeechEngine } from "../engines/web-speech/web-speech-engine";
 import type { WhisperEngine } from "../engines/whisper/whisper-engine";
 import { getEntry } from "../models/catalogue";
-import { BACKEND_LABELS, variantKey, type WhisperVariant } from "../models/variant";
-import type { CaptureSettings, WhisperVariantKey } from "../types";
+import { BACKEND_LABELS, variantKey, type LocalVariant } from "../models/variant";
+import type { CaptureSettings, LocalVariantKey } from "../types";
 import { isHallucination, shouldDecode, toDbfs, type AudioMeasure } from "./filter";
 import { LIVE_RATE, MicStream } from "./mic-stream";
 import { DecodeScheduler, type DecodeJob, type DecodeOutcome } from "./scheduler";
@@ -62,9 +62,9 @@ export function micErrorMessage(err: unknown): string {
 export interface WhisperLiveDeps {
   engine: WhisperEngine;
   /** The model and the backend it runs on. */
-  variant: WhisperVariant;
+  variant: LocalVariant;
   capture: CaptureSettings;
-  isCached(variant: WhisperVariantKey): Promise<boolean>;
+  isCached(variant: LocalVariantKey): Promise<boolean>;
   /** Decode timeout for audio of this length (the queue's timeout rule). */
   timeoutMs(durationMs: number): number;
 }

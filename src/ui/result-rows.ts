@@ -4,11 +4,11 @@ import { getEntry } from "../models/catalogue";
 import { BACKEND_LABELS, entryVariantKey, variantOf, variantParts, variantShortLabel, VARIANT_KEYS } from "../models/variant";
 import type { RunState } from "../queue/runner";
 import { runKey } from "../state/store";
-import type { Clip, VariantKey, WhisperBackend } from "../types";
+import type { Clip, VariantKey, LocalBackend } from "../types";
 import { formatMs, formatPercent, h } from "./dom";
 
 export interface RowData {
-  /** The run target: a Whisper model on one backend, or Web Speech. */
+  /** The run target: a local model on one backend, or Web Speech. */
   variant: VariantKey;
   run: RunState | undefined;
   entry: LogEntry | undefined;
@@ -24,7 +24,7 @@ export function rowsForClip(
   clip: Clip,
   runs: Record<string, RunState>,
   entries: LogEntry[],
-  legacy: WhisperBackend,
+  legacy: LocalBackend,
 ): RowData[] {
   const latest = new Map<VariantKey, LogEntry>();
   for (const e of entries) if (!e.run.warmup) latest.set(entryVariantKey(e, legacy), e);

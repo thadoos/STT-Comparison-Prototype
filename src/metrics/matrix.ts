@@ -1,6 +1,6 @@
 import { isSkippedRun, type LogEntry } from "../log/schema";
 import { entryVariantKey, sortVariants } from "../models/variant";
-import type { Clip, VariantKey, WhisperBackend } from "../types";
+import type { Clip, VariantKey, LocalBackend } from "../types";
 import { median, werPunctOf } from "./accuracy";
 
 /**
@@ -67,7 +67,7 @@ export function buildMatrix(
   entries: { key: number; entry: LogEntry }[],
   metric: MatrixMetric,
   /** Backend for older Whisper entries that name none (see `entryVariantKey`). */
-  legacy: WhisperBackend,
+  legacy: LocalBackend,
 ): Matrix {
   // Latest non-warmup entry per clip and variant (later entries win), as in rowsForClip.
   const latest = new Map<string, Map<VariantKey, LogEntry>>();

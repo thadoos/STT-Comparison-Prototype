@@ -1,7 +1,7 @@
 import type { LogEntry } from "../log/schema";
-import { entryVariantKey, isWhisperVariantKey } from "../models/variant";
+import { entryVariantKey, isLocalVariantKey } from "../models/variant";
 import { runKey } from "../state/store";
-import type { Clip, WhisperBackend, WhisperVariantKey } from "../types";
+import type { Clip, LocalBackend, LocalVariantKey } from "../types";
 import type { RunState } from "./runner";
 
 /**
@@ -12,14 +12,14 @@ export function unprocessedRuns(
   clips: Clip[],
   runs: Record<string, RunState>,
   entries: { key: number; entry: LogEntry }[],
-  legacy: WhisperBackend,
-): { clip: Clip; variants: WhisperVariantKey[] }[] {
+  legacy: LocalBackend,
+): { clip: Clip; variants: LocalVariantKey[] }[] {
   const done = new Set<string>();
   for (const { entry } of entries) if (!entry.run.warmup) done.add(runKey(entry.clipId, entryVariantKey(entry, legacy)));
-  const out: { clip: Clip; variants: WhisperVariantKey[] }[] = [];
+  const out: { clip: Clip; variants: LocalVariantKey[] }[] = [];
   for (const clip of clips) {
-    const variants = clip.models.filter((v): v is WhisperVariantKey => {
-      if (!isWhisperVariantKey(v)) return false;
+    const variants = clip.models.filter((v): v is LocalVariantKey => {
+      if (!isLocalVariantKey(v)) return false;
       const key = runKey(clip.id, v);
       return !runs[key] && !done.has(key);
     });

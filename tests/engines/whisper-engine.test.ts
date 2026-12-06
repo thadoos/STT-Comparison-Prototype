@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EngineError, LOAD_TIMEOUT_MS, WhisperEngine } from "../../src/engines/whisper/whisper-engine";
 import { OOM_PATTERN } from "../../src/engines/whisper/protocol";
-import type { WhisperVariant } from "../../src/models/variant";
+import type { LocalVariant } from "../../src/models/variant";
 
-const TINY_WASM: WhisperVariant = { model: "whisper-tiny.en", backend: "wasm" };
-const TINY_GPU: WhisperVariant = { model: "whisper-tiny.en", backend: "webgpu" };
+const TINY_WASM: LocalVariant = { model: "whisper-tiny.en", backend: "wasm" };
+const TINY_GPU: LocalVariant = { model: "whisper-tiny.en", backend: "webgpu" };
 
 class FakeWorker {
   static instances: FakeWorker[] = [];
@@ -97,7 +97,7 @@ function reply(msg: Record<string, unknown>): void {
   w.onmessage?.({ data: { ...msg, reqId } } as MessageEvent);
 }
 
-async function loadOn(engine: WhisperEngine, variant: WhisperVariant): Promise<{ loadMs: number }> {
+async function loadOn(engine: WhisperEngine, variant: LocalVariant): Promise<{ loadMs: number }> {
   const p = engine.load(variant);
   await flush();
   reply({ type: "loaded", loadMs: 7 });

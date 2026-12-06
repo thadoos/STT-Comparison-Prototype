@@ -2,13 +2,13 @@ import { backendUnavailableReason } from "../../device/backends";
 import { approxSizeMb, CATALOGUE } from "../../models/catalogue";
 import { BACKEND_LABELS, variantKey } from "../../models/variant";
 import type { AppState, Store } from "../../state/store";
-import { WHISPER_BACKENDS, type WhisperModelId, type WhisperVariantKey } from "../../types";
+import { LOCAL_BACKENDS, type LocalModelId, type LocalVariantKey } from "../../types";
 import { createPanel, type Panel } from "../dialog";
 import { formatBytes, h, setChildren } from "../dom";
 
 export interface ModelsPanelActions {
-  download(variant: WhisperVariantKey): void;
-  remove(variant: WhisperVariantKey): void;
+  download(variant: LocalVariantKey): void;
+  remove(variant: LocalVariantKey): void;
   removeAll(): void;
   /** Why downloads and deletes are unavailable right now, or null if they are available. */
   blockedReason(): string | null;
@@ -74,8 +74,8 @@ export function createModelsPanel(store: Store<AppState>, actions: ModelsPanelAc
     deleteAll.disabled = blocked;
     const focusedKey = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.key : undefined;
     const f16 = s.backendDetected?.hasShaderF16 ?? false;
-    const variantRow = (entry: (typeof LOCAL)[number], backend: (typeof WHISPER_BACKENDS)[number]): HTMLElement => {
-      const key = variantKey(entry.id as WhisperModelId, backend);
+    const variantRow = (entry: (typeof LOCAL)[number], backend: (typeof LOCAL_BACKENDS)[number]): HTMLElement => {
+      const key = variantKey(entry.id as LocalModelId, backend);
       const st = s.modelStates[key];
       const unavailable = backendUnavailableReason(s.backendDetected, backend);
       const name = BACKEND_LABELS[backend];
@@ -136,7 +136,7 @@ export function createModelsPanel(store: Store<AppState>, actions: ModelsPanelAc
           h(
             "ul",
             { class: "model-variants", "aria-label": `${entry.label} backends` },
-            ...WHISPER_BACKENDS.map((b) => variantRow(entry, b)),
+            ...LOCAL_BACKENDS.map((b) => variantRow(entry, b)),
           ),
         ),
       ),

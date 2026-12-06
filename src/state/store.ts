@@ -2,7 +2,7 @@ import { legacyBackend } from "../device/backends";
 import type { DetectedBackend } from "../device/device-info";
 import type { DeviceInfo, LogEntry } from "../log/schema";
 import type { RunState } from "../queue/runner";
-import type { Clip, Settings, VariantKey, WhisperBackend, WhisperVariantKey } from "../types";
+import type { Clip, Settings, VariantKey, LocalBackend, LocalVariantKey } from "../types";
 
 export interface Store<S> {
   get(): S;
@@ -68,8 +68,8 @@ export interface AppState {
   recording: boolean;
   level: number;
   elapsedMs: number;
-  /** Download state per Whisper variant: each backend needs its own files. */
-  modelStates: Record<WhisperVariantKey, ModelState>;
+  /** Download state per local variant: each backend needs its own files. */
+  modelStates: Record<LocalVariantKey, ModelState>;
   /** True once the cache has been checked, so "not downloaded" is known rather than assumed. */
   modelStatesReady: boolean;
   storage: { usage: number; quota: number } | null;
@@ -92,6 +92,6 @@ export function runKey(clipId: string, variant: VariantKey): string {
 }
 
 /** Backend for stored data that names a model without one (see `legacyBackend`). */
-export function legacyOf(s: Pick<AppState, "backendDetected">): WhisperBackend {
+export function legacyOf(s: Pick<AppState, "backendDetected">): LocalBackend {
   return legacyBackend(s.backendDetected);
 }

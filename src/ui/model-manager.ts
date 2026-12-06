@@ -3,10 +3,10 @@ import { requestPersistence, storageEstimate } from "../device/device-info";
 import type { WhisperEngine } from "../engines/whisper/whisper-engine";
 import { approxSizeMb, filesToDelete, getEntry, selectDtype } from "../models/catalogue";
 import { cachedState, deleteAllModels, deleteFiles } from "../models/cache";
-import { BACKEND_LABELS, variantKey, WHISPER_VARIANT_KEYS, whisperVariantOf } from "../models/variant";
+import { BACKEND_LABELS, variantKey, LOCAL_VARIANT_KEYS, localVariantOf } from "../models/variant";
 import type { QueueRunner } from "../queue/runner";
 import type { AppState, Store } from "../state/store";
-import type { WhisperVariantKey } from "../types";
+import type { LocalVariantKey } from "../types";
 import { confirmDialog } from "./dialog";
 
 /** Smallest progress change that updates the state during a download. */
@@ -22,15 +22,15 @@ export interface ModelManagerDeps {
 
 export interface ModelManager {
   refresh(): Promise<void>;
-  isCached(variant: WhisperVariantKey): Promise<boolean>;
+  isCached(variant: LocalVariantKey): Promise<boolean>;
   /** Asks for persistent storage once, on the first download. */
   ensurePersistence(): Promise<void>;
   /** Starts the runner, or defers it until a panel download or deletion, or a Live session, finishes. */
   startRunner(): void;
   /** Why downloads and deletions are unavailable right now (recording, queue, Live, another download or deletion), or null. */
   blockedReason(): string | null;
-  download(variant: WhisperVariantKey): Promise<void>;
-  remove(variant: WhisperVariantKey): Promise<void>;
+  download(variant: LocalVariantKey): Promise<void>;
+  remove(variant: LocalVariantKey): Promise<void>;
   removeAll(): Promise<void>;
 }
 
@@ -39,14 +39,14 @@ function errorText(err: unknown): string {
 }
 
 /** "Whisper tiny.en (WebGPU)". */
-export function variantTitle(variant: WhisperVariantKey): string {
-  const v = whisperVariantOf(variant);
+export function variantTitle(variant: LocalVariantKey): string {
+  const v = localVariantOf(variant);
   return `${getEntry(v.model).label} (${BACKEND_LABELS[v.backend]})`;
 }
 
 /** The variant of the same model on the other backend. */
-export function otherVariant(variant: WhisperVariantKey): WhisperVariantKey {
-  const v = whisperVariantOf(variant);
+export function otherVariant(variant: LocalVariantKey): LocalVariantKey {
+  const v = localVariantOf(variant);
   return variantKey(v.model, v.backend === "webgpu" ? "wasm" : "webgpu");
 }
 
@@ -54,9 +54,9 @@ export function otherVariant(variant: WhisperVariantKey): WhisperVariantKey {
  * Files deleting `variant` removes: its own files, except those the other backend's variant of
  * the same model needs while that one stays downloaded.
  */
-export function variantDeleteFiles(variant: WhisperVariantKey, otherCached: boolean, hasShaderF16: boolean): string[] {
-  const v = whisperVariantOf(variant);
-  const o = whisperVariantOf(otherVariant(variant));
+export function variantDeleteFiles(variant: LocalVariantKey, otherCached: boolean, hasShaderF16: boolean): string[] {
+  const v = localVariantOf(variant);
+  const o = localVariantOf(otherVariant(variant));
   return filesToDelete(
     v.model,
     selectDtype(v.model, v.backend, hasShaderF16),
@@ -84,12 +84,12 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
 
   const hasShaderF16 = (): boolean => store.get().backendDetected?.hasShaderF16 ?? false;
 
-  const dtypeOf = (variant: WhisperVariantKey): Record<string, string> => {
-    const v = whisperVariantOf(variant);
+  const dtypeOf = (variant: LocalVariantKey): Record<string, string> => {
+    const v = localVariantOf(variant);
     return selectDtype(v.model, v.backend, hasShaderF16());
   };
 
-  function setDownloading(variant: WhisperVariantKey, value: number | null): void {
+  function setDownloading(variant: LocalVariantKey, value: number | null): void {
     store.set((s) => ({ modelStates: { ...s.modelStates, [variant]: { ...s.modelStates[variant], downloading: value } } }));
   }
 
@@ -112,7 +112,7 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
   }
 
   /** A variant deleted from the cache must not stay loaded, or its next load would not be cold. */
-  async function unloadIf(match: (variant: WhisperVariantKey) => boolean): Promise<void> {
+  async function unloadIf(match: (variant: LocalVariantKey) => boolean): Promise<void> {
     const loaded = engine.loadedVariant;
     if (loaded !== null && match(loaded)) await engine.unload();
   }
@@ -120,8 +120,8 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
   const manager: ModelManager = {
     async refresh() {
       const results = await Promise.all(
-        WHISPER_VARIANT_KEYS.map(async (k) => {
-          const v = whisperVariantOf(k);
+        LOCAL_VARIANT_KEYS.map(async (k) => {
+          const v = localVariantOf(k);
           return [k, await cachedState(v.model, dtypeOf(k))] as const;
         }),
       );
@@ -134,7 +134,7 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
     },
 
     async isCached(variant) {
-      const v = whisperVariantOf(variant);
+      const v = localVariantOf(variant);
       return (await cachedState(v.model, dtypeOf(variant))).cached;
     },
 
@@ -159,7 +159,7 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
 
     async download(variant) {
       if (manager.blockedReason() !== null) return;
-      const v = whisperVariantOf(variant);
+      const v = localVariantOf(variant);
       const label = variantTitle(variant);
       const unavailable = backendUnavailableReason(store.get().backendDetected, v.backend);
       if (unavailable !== null) {
@@ -209,7 +209,7 @@ export function createModelManager(deps: ModelManagerDeps): ModelManager {
       await withLock(`${label} is being deleted.`, async () => {
         try {
           const otherCached = await manager.isCached(otherVariant(variant));
-          await deleteFiles(whisperVariantOf(variant).model, variantDeleteFiles(variant, otherCached, hasShaderF16()));
+          await deleteFiles(localVariantOf(variant).model, variantDeleteFiles(variant, otherCached, hasShaderF16()));
           await unloadIf((m) => m === variant);
           announce(`${label} deleted.`);
         } catch (err) {

@@ -1,6 +1,6 @@
 import { syncWithClip } from "../log/entry";
 import type { LogEntry } from "../log/schema";
-import { isWhisperVariantKey, variantShortLabel } from "../models/variant";
+import { isLocalVariantKey, variantShortLabel } from "../models/variant";
 import type { QueueRunner } from "../queue/runner";
 import type { AppState, Store } from "../state/store";
 import * as db from "../store/db";
@@ -161,7 +161,7 @@ export function createClipActions(deps: ClipActionDeps): {
       debounce(`${clip.id}:tags`, () => void applyChange(clip.id, { tags }));
     },
     rerun(clip) {
-      const models = store.get().settings.selectedModels.filter(isWhisperVariantKey);
+      const models = store.get().settings.selectedModels.filter(isLocalVariantKey);
       if (models.length === 0) {
         announce("Select at least one local model to re-run. Web Speech cannot re-run a saved clip.");
         return;

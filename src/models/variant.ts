@@ -1,58 +1,58 @@
 import type { LogEntry } from "../log/schema";
 import {
   MODEL_IDS,
-  WHISPER_BACKENDS,
+  LOCAL_BACKENDS,
   type ModelId,
   type VariantKey,
-  type WhisperBackend,
-  type WhisperModelId,
-  type WhisperVariantKey,
+  type LocalBackend,
+  type LocalModelId,
+  type LocalVariantKey,
 } from "../types";
 
 /**
- * Run targets ("variants"): a Whisper model on one backend, or Web Speech. The string key is
- * `<model>@<backend>` for Whisper (for example `whisper-tiny.en@wasm`) and `web-speech` for Web Speech.
+ * Run targets ("variants"): a local model on one backend, or Web Speech. The string key is
+ * `<model>@<backend>` for local models (for example `whisper-tiny.en@wasm`) and `web-speech` for Web Speech.
  */
-export interface WhisperVariant {
-  model: WhisperModelId;
-  backend: WhisperBackend;
+export interface LocalVariant {
+  model: LocalModelId;
+  backend: LocalBackend;
 }
-export type Variant = WhisperVariant | { model: "web-speech"; backend: null };
+export type Variant = LocalVariant | { model: "web-speech"; backend: null };
 
-export const WHISPER_MODEL_IDS: readonly WhisperModelId[] = MODEL_IDS.filter((m): m is WhisperModelId => m !== "web-speech");
+export const LOCAL_MODEL_IDS: readonly LocalModelId[] = MODEL_IDS.filter((m): m is LocalModelId => m !== "web-speech");
 
-/** Every Whisper variant in display order: catalogue order, WebGPU before WASM. */
-export const WHISPER_VARIANT_KEYS: readonly WhisperVariantKey[] = WHISPER_MODEL_IDS.flatMap((m) =>
-  WHISPER_BACKENDS.map((b) => variantKey(m, b)),
+/** Every local variant in display order: catalogue order, WebGPU before WASM. */
+export const LOCAL_VARIANT_KEYS: readonly LocalVariantKey[] = LOCAL_MODEL_IDS.flatMap((m) =>
+  LOCAL_BACKENDS.map((b) => variantKey(m, b)),
 );
 
 /** Every run target in display order. */
-export const VARIANT_KEYS: readonly VariantKey[] = [...WHISPER_VARIANT_KEYS, "web-speech"];
+export const VARIANT_KEYS: readonly VariantKey[] = [...LOCAL_VARIANT_KEYS, "web-speech"];
 
-export const BACKEND_LABELS: Record<WhisperBackend, string> = { webgpu: "WebGPU", wasm: "WASM" };
+export const BACKEND_LABELS: Record<LocalBackend, string> = { webgpu: "WebGPU", wasm: "WASM" };
 
-export function variantKey(model: WhisperModelId, backend: WhisperBackend): WhisperVariantKey {
+export function variantKey(model: LocalModelId, backend: LocalBackend): LocalVariantKey {
   return `${model}@${backend}`;
 }
 
-export function isWhisperModelId(v: unknown): v is WhisperModelId {
-  return (WHISPER_MODEL_IDS as readonly unknown[]).includes(v);
+export function isLocalModelId(v: unknown): v is LocalModelId {
+  return (LOCAL_MODEL_IDS as readonly unknown[]).includes(v);
 }
 
 export function isVariantKey(v: unknown): v is VariantKey {
   return (VARIANT_KEYS as readonly unknown[]).includes(v);
 }
 
-export function isWhisperVariantKey(v: unknown): v is WhisperVariantKey {
-  return (WHISPER_VARIANT_KEYS as readonly unknown[]).includes(v);
+export function isLocalVariantKey(v: unknown): v is LocalVariantKey {
+  return (LOCAL_VARIANT_KEYS as readonly unknown[]).includes(v);
 }
 
 /** The variant a key names, or null for anything that is not a valid key (bare model ids included). */
 export function parseVariantKey(v: unknown): Variant | null {
   if (v === "web-speech") return { model: "web-speech", backend: null };
-  if (!isWhisperVariantKey(v)) return null;
+  if (!isLocalVariantKey(v)) return null;
   const at = v.lastIndexOf("@");
-  return { model: v.slice(0, at) as WhisperModelId, backend: v.slice(at + 1) as WhisperBackend };
+  return { model: v.slice(0, at) as LocalModelId, backend: v.slice(at + 1) as LocalBackend };
 }
 
 export function variantOf(key: VariantKey): Variant {
@@ -61,7 +61,7 @@ export function variantOf(key: VariantKey): Variant {
   return v;
 }
 
-export function whisperVariantOf(key: WhisperVariantKey): WhisperVariant {
+export function localVariantOf(key: LocalVariantKey): LocalVariant {
   const v = variantOf(key);
   if (v.backend === null) throw new Error(`Not a Whisper variant: ${key}`);
   return v;
@@ -100,7 +100,7 @@ export function sortVariants(keys: Iterable<VariantKey>): VariantKey[] {
  * that never loaded a model have backend "n/a" and are assigned to `legacy`, the backend the
  * device used before backends were chosen per variant.
  */
-export function entryVariantKey(e: Pick<LogEntry, "model" | "backend">, legacy: WhisperBackend): VariantKey {
+export function entryVariantKey(e: Pick<LogEntry, "model" | "backend">, legacy: LocalBackend): VariantKey {
   if (e.model === "web-speech") return "web-speech";
   return variantKey(e.model, e.backend === "n/a" ? legacy : e.backend);
 }
@@ -115,10 +115,10 @@ export interface VariantAvailability {
  * (not mid-download), then Web Speech where supported.
  */
 export function selectableVariants(
-  states: Partial<Record<WhisperVariantKey, VariantAvailability>>,
+  states: Partial<Record<LocalVariantKey, VariantAvailability>>,
   opts: { webgpu: boolean; webSpeech: boolean },
 ): VariantKey[] {
-  const out: VariantKey[] = WHISPER_VARIANT_KEYS.filter((k) => {
+  const out: VariantKey[] = LOCAL_VARIANT_KEYS.filter((k) => {
     const st = states[k];
     if (!st?.cached || st.downloading !== null) return false;
     return opts.webgpu || !k.endsWith("@webgpu");
@@ -135,7 +135,7 @@ export function selectableVariants(
 export function cleanSelection(
   selected: readonly VariantKey[],
   legacy: readonly ModelId[],
-  legacyBackend: WhisperBackend,
+  legacyBackend: LocalBackend,
   selectable: readonly VariantKey[],
 ): VariantKey[] {
   const wanted = new Set<VariantKey>(selected);
@@ -150,13 +150,13 @@ export function cleanSelection(
  */
 export function migrateClipModels(
   models: readonly unknown[],
-  legacyBackend: WhisperBackend,
-  entryBackends: ReadonlyMap<ModelId, WhisperBackend> = new Map(),
+  legacyBackend: LocalBackend,
+  entryBackends: ReadonlyMap<ModelId, LocalBackend> = new Map(),
 ): VariantKey[] {
   const out: VariantKey[] = [];
   for (const m of models) {
     if (isVariantKey(m)) out.push(m);
-    else if (isWhisperModelId(m)) out.push(variantKey(m, entryBackends.get(m) ?? legacyBackend));
+    else if (isLocalModelId(m)) out.push(variantKey(m, entryBackends.get(m) ?? legacyBackend));
   }
   return sortVariants(out);
 }
@@ -164,8 +164,8 @@ export function migrateClipModels(
 /** Clip id to model to the backend of its latest Whisper entry that names one. */
 export function latestEntryBackends(
   entries: readonly Pick<LogEntry, "clipId" | "model" | "backend">[],
-): Map<string, Map<ModelId, WhisperBackend>> {
-  const out = new Map<string, Map<ModelId, WhisperBackend>>();
+): Map<string, Map<ModelId, LocalBackend>> {
+  const out = new Map<string, Map<ModelId, LocalBackend>>();
   for (const e of entries) {
     if (e.model === "web-speech" || e.backend === "n/a") continue;
     let byModel = out.get(e.clipId);

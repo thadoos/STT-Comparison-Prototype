@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WhisperEngine } from "../../src/engines/whisper/whisper-engine";
 import type { QueueRunner } from "../../src/queue/runner";
 import { createStore, type AppState, type ModelState } from "../../src/state/store";
-import { WHISPER_VARIANT_KEYS } from "../../src/models/variant";
-import type { WhisperVariantKey } from "../../src/types";
+import { LOCAL_VARIANT_KEYS } from "../../src/models/variant";
+import type { LocalVariantKey } from "../../src/types";
 
 let releaseDelete: () => void = () => {};
 
@@ -21,8 +21,8 @@ vi.mock("../../src/models/cache", () => ({
 const { createModelManager, otherVariant, variantDeleteFiles } = await import("../../src/ui/model-manager");
 
 function setup() {
-  const modelStates = {} as Record<WhisperVariantKey, ModelState>;
-  for (const k of WHISPER_VARIANT_KEYS) modelStates[k] = { cached: false, bytes: 0, downloading: null };
+  const modelStates = {} as Record<LocalVariantKey, ModelState>;
+  for (const k of LOCAL_VARIANT_KEYS) modelStates[k] = { cached: false, bytes: 0, downloading: null };
   const store = createStore({
     backendDetected: null, device: null, modelStates, storage: null, liveActive: false, recording: false,
   } as unknown as AppState);
@@ -120,8 +120,8 @@ describe("variant deletion", () => {
 describe("offeredVariants", () => {
   it("offers downloaded variants on available backends, then Web Speech", async () => {
     const { offeredVariants } = await import("../../src/ui/model-select");
-    const modelStates = {} as Record<WhisperVariantKey, ModelState>;
-    for (const k of WHISPER_VARIANT_KEYS) modelStates[k] = { cached: k.startsWith("whisper-tiny.en"), bytes: 0, downloading: null };
+    const modelStates = {} as Record<LocalVariantKey, ModelState>;
+    for (const k of LOCAL_VARIANT_KEYS) modelStates[k] = { cached: k.startsWith("whisper-tiny.en"), bytes: 0, downloading: null };
     const gpu = { backend: "webgpu", reason: "", hasShaderF16: false, adapterInfo: null } as const;
     const noGpu = { backend: "wasm", reason: "No WebGPU adapter", hasShaderF16: false, adapterInfo: null } as const;
     expect(offeredVariants({ modelStates, backendDetected: gpu, webSpeechSupported: true })).toEqual([

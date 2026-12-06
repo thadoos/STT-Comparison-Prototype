@@ -2,8 +2,8 @@ import { backendUnavailableReason } from "../../device/backends";
 import { detectBackend, wasmThreads, type DetectedBackend } from "../../device/device-info";
 import type { LogEntry } from "../../log/schema";
 import { getEntry, selectDtype } from "../../models/catalogue";
-import { variantKey, type WhisperVariant } from "../../models/variant";
-import type { ModelId, WhisperVariantKey } from "../../types";
+import { variantKey, type LocalVariant } from "../../models/variant";
+import type { ModelId, LocalVariantKey } from "../../types";
 import type { SttEngine, SttEvent } from "../types";
 import { whisperGenerateOptions } from "./options";
 import { OOM_PATTERN, type MainToWorker, type WhisperDevice, type WorkerToMain } from "./protocol";
@@ -20,7 +20,7 @@ export class EngineError extends Error {
 }
 
 export interface WhisperInitOptions {
-  variant: WhisperVariant;
+  variant: LocalVariant;
   onProgress?: (loaded: number, total: number) => void;
 }
 
@@ -68,7 +68,7 @@ export class WhisperEngine implements SttEngine {
   private readonly listeners = new Map<EventType, Set<Listener>>();
 
   /** The loaded run target (model and backend), or null. */
-  get loadedVariant(): WhisperVariantKey | null {
+  get loadedVariant(): LocalVariantKey | null {
     return this.loadedModel !== null && this.loadedModel !== "web-speech" && this.backend !== null
       ? variantKey(this.loadedModel, this.backend)
       : null;
@@ -87,7 +87,7 @@ export class WhisperEngine implements SttEngine {
    * WebGPU never falls back to WASM: when it is unavailable this rejects with an "unsupported"
    * EngineError and leaves no model loaded.
    */
-  async load(variant: WhisperVariant, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }> {
+  async load(variant: LocalVariant, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }> {
     return this.exclusive(async () => {
       const { model: id, backend: device } = variant;
       const entry = getEntry(id);

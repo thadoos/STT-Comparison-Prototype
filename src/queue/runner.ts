@@ -4,10 +4,10 @@ import { EngineError, type TranscribeOptions, type TranscribeResult } from "../e
 import { buildEntry, WARMUP_AUDIO } from "../log/entry";
 import { NOT_DOWNLOADED, type DeviceInfo, type LogEntry } from "../log/schema";
 import { getEntry } from "../models/catalogue";
-import { isWhisperVariantKey, whisperVariantOf, type WhisperVariant } from "../models/variant";
+import { isLocalVariantKey, localVariantOf, type LocalVariant } from "../models/variant";
 import * as db from "../store/db";
 import type { InProgress, RunPhase } from "../store/db";
-import type { Clip, ModelId, Settings, VariantKey, WhisperBackend, WhisperModelId, WhisperVariantKey } from "../types";
+import type { Clip, ModelId, Settings, VariantKey, LocalBackend, LocalModelId, LocalVariantKey } from "../types";
 import { planBatch, type PendingRun } from "./order";
 
 export { NOT_DOWNLOADED };
@@ -16,11 +16,11 @@ export { NOT_DOWNLOADED };
 export interface ReplayEngine {
   readonly loadedModel: ModelId | null;
   /** The loaded model and backend as a variant key, or null. */
-  readonly loadedVariant: WhisperVariantKey | null;
-  readonly backend: WhisperBackend | null;
+  readonly loadedVariant: LocalVariantKey | null;
+  readonly backend: LocalBackend | null;
   readonly dtype: Record<string, string> | null;
   readonly threads: number | null;
-  load(variant: WhisperVariant, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }>;
+  load(variant: LocalVariant, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }>;
   transcribe(audio: Float32Array, opts: TranscribeOptions): Promise<TranscribeResult>;
   unload(): Promise<void>;
   on(event: "interim" | "final" | "error", cb: (e: SttEvent) => void): void;
@@ -39,7 +39,7 @@ export interface QueueRunnerOptions {
   settings: () => Settings;
   isRecording: () => boolean;
   /** Whether the variant's files are downloaded. Runs never download: a missing variant is skipped. */
-  isCached: (variant: WhisperVariantKey) => Promise<boolean>;
+  isCached: (variant: LocalVariantKey) => Promise<boolean>;
   rand?: () => number;
   /** Clock for progress throttling; defaults to `performance.now`. */
   now?: () => number;
@@ -62,9 +62,9 @@ type LoadInfo = { loadMs: number; modelLoad: "cold" | "cached" };
 interface VariantContext {
   batchId: string;
   order: number;
-  variant: WhisperVariantKey;
-  model: WhisperModelId;
-  backend: WhisperBackend;
+  variant: LocalVariantKey;
+  model: LocalModelId;
+  backend: LocalBackend;
   modelVersion: string;
   /** Clip id to its position within the batch (by recorded index). */
   clipIndexOf: Map<string, number>;
@@ -162,7 +162,7 @@ export class QueueRunner {
   /** Queues `clip` for each Whisper variant in `variants` (Web Speech is skipped). A run already pending is not added twice. */
   enqueue(clip: Clip, variants: readonly VariantKey[]): void {
     for (const variant of variants) {
-      if (!isWhisperVariantKey(variant)) continue;
+      if (!isLocalVariantKey(variant)) continue;
       const key = runId(clip.id, variant);
       if (this.pending.has(key)) continue;
       this.pending.set(key, { clipId: clip.id, clipIndex: clip.index, variant });
@@ -239,7 +239,7 @@ export class QueueRunner {
       [...recorded.entries()].sort((a, b) => a[1] - b[1]).map(([clipId], i) => [clipId, i] as const),
     );
     for (const [order, { variant, clipIds }] of plan.entries()) {
-      const { model, backend } = whisperVariantOf(variant);
+      const { model, backend } = localVariantOf(variant);
       const cat = getEntry(model);
       const modelVersion = `${cat.repo ?? ""}@${cat.revision ?? ""}`;
       await this.runVariant({ batchId, order, variant, model, backend, modelVersion, clipIndexOf }, clipIds);
@@ -256,7 +256,7 @@ export class QueueRunner {
   }
 
   /** The same model loaded on the other backend is a different variant and must be loaded. */
-  private mustLoad(variant: WhisperVariantKey): boolean {
+  private mustLoad(variant: LocalVariantKey): boolean {
     return this.opts.engine.loadedVariant !== variant || this.needsReload;
   }
 

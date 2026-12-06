@@ -1,14 +1,14 @@
-import type { WhisperVariantKey } from "../types";
+import type { LocalVariantKey } from "../types";
 
 export interface PendingRun {
   clipId: string;
   clipIndex: number;
   /** The run target: a Whisper model on one backend. */
-  variant: WhisperVariantKey;
+  variant: LocalVariantKey;
 }
 
 export interface PlannedVariant {
-  variant: WhisperVariantKey;
+  variant: LocalVariantKey;
   clipIds: string[];
 }
 
@@ -29,10 +29,10 @@ export function shuffle<T>(xs: readonly T[], rand: () => number): T[] {
  */
 export function planBatch(
   pending: readonly PendingRun[],
-  loaded: WhisperVariantKey | null,
+  loaded: LocalVariantKey | null,
   rand: () => number,
 ): PlannedVariant[] {
-  const groups = new Map<WhisperVariantKey, PendingRun[]>();
+  const groups = new Map<LocalVariantKey, PendingRun[]>();
   for (const p of pending) {
     const g = groups.get(p.variant);
     if (g) g.push(p);
@@ -42,7 +42,7 @@ export function planBatch(
   const loadedAt = loaded === null ? -1 : variants.indexOf(loaded);
   if (loadedAt > 0) {
     variants.splice(loadedAt, 1);
-    variants.unshift(loaded as WhisperVariantKey);
+    variants.unshift(loaded as LocalVariantKey);
   }
   return variants.map((variant) => ({
     variant,

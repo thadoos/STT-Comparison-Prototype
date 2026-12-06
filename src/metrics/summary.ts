@@ -1,13 +1,13 @@
 import { isSkippedRun, type LogEntry } from "../log/schema";
 import { entryVariantKey, VARIANT_KEYS, variantOf } from "../models/variant";
-import type { Condition, ModelId, VariantKey, WhisperBackend } from "../types";
+import type { Condition, ModelId, VariantKey, LocalBackend } from "../types";
 import { median, werPunctOf } from "./accuracy";
 
 /** Summary of one variant: a model on one backend (null for Web Speech). */
 export interface ModelSummary {
   variant: VariantKey;
   model: ModelId;
-  backend: WhisperBackend | null;
+  backend: LocalBackend | null;
   runs: number;
   medianWer: number | null;
   /** Median word error rate counting punctuation; computed for old entries lacking it. */
@@ -32,7 +32,7 @@ function mean(xs: number[]): number | null {
  * One summary per variant, in display order. `legacy` assigns older Whisper entries that name no
  * backend (see `entryVariantKey`).
  */
-export function summarise(entries: LogEntry[], legacy: WhisperBackend, condition?: Condition): ModelSummary[] {
+export function summarise(entries: LogEntry[], legacy: LocalBackend, condition?: Condition): ModelSummary[] {
   const groups = new Map<VariantKey, LogEntry[]>();
   for (const e of entries) {
     // Declined downloads stay in the log but are not runs of the model.
@@ -51,7 +51,7 @@ export function summarise(entries: LogEntry[], legacy: WhisperBackend, condition
   });
 }
 
-function summaryOf(variant: VariantKey, model: ModelId, backend: WhisperBackend | null, es: LogEntry[]): ModelSummary {
+function summaryOf(variant: VariantKey, model: ModelId, backend: LocalBackend | null, es: LogEntry[]): ModelSummary {
   return {
     variant,
     model,

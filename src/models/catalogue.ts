@@ -1,4 +1,4 @@
-import type { ModelId, WhisperBackend } from "../types";
+import type { ModelId, LocalBackend } from "../types";
 
 export interface CatalogueEntry {
   id: ModelId;
@@ -79,7 +79,7 @@ export function getEntry(id: ModelId): CatalogueEntry {
 
 const LARGE_MODELS: readonly ModelId[] = ["whisper-medium.en", "whisper-large-v3-turbo"];
 
-export function selectDtype(id: ModelId, backend: WhisperBackend, hasShaderF16: boolean): Record<string, string> {
+export function selectDtype(id: ModelId, backend: LocalBackend, hasShaderF16: boolean): Record<string, string> {
   if (backend === "wasm") return { encoder_model: "q8", decoder_model_merged: "q8" };
   if (LARGE_MODELS.includes(id)) {
     return { encoder_model: hasShaderF16 ? "fp16" : "q4", decoder_model_merged: "q4" };
@@ -115,7 +115,7 @@ export function requiredFiles(id: ModelId, dtype: Record<string, string>): strin
 }
 
 /** Approximate download size in MB of `id` on `backend` (null for Web Speech). */
-export function approxSizeMb(id: ModelId, backend: WhisperBackend, hasShaderF16: boolean): number | null {
+export function approxSizeMb(id: ModelId, backend: LocalBackend, hasShaderF16: boolean): number | null {
   const sizes = getEntry(id).approxSizeMb;
   if (!sizes) return null;
   if (backend === "wasm") return sizes.wasm;

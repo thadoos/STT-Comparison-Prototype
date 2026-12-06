@@ -1,6 +1,6 @@
 import { isBackendAvailable } from "../device/backends";
 import { getEntry } from "../models/catalogue";
-import { isWhisperVariantKey, modelOf, selectableVariants, variantParts } from "../models/variant";
+import { isLocalVariantKey, modelOf, selectableVariants, variantParts } from "../models/variant";
 import type { AppState, Store } from "../state/store";
 import type { VariantKey } from "../types";
 import { h } from "./dom";
@@ -70,7 +70,7 @@ export function createModelSelect(
       }),
     );
     list.hidden = offered.length === 0;
-    empty.hidden = offered.some(isWhisperVariantKey);
+    empty.hidden = offered.some(isLocalVariantKey);
     emptyText.textContent = s.modelStatesReady
       ? "No local models are downloaded. Download one in Models to run it on your recordings."
       : "Checking downloaded models.";
