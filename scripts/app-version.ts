@@ -8,8 +8,8 @@ export interface GitInfo {
 }
 
 /**
- * Identifies the build: `<package version>+<sha>`. The SHA is Netlify's `COMMIT_REF` (first 7
- * characters) when set, otherwise the local git HEAD with `-dirty` when the tree has changes,
+ * Identifies the build: `<package version>+<sha>`. The SHA is Vercel's `VERCEL_GIT_COMMIT_SHA`
+ * (`COMMIT_REF` as the Netlify fallback; first 7 characters) when set, otherwise the local git HEAD with `-dirty` when the tree has changes,
  * otherwise `unknown`.
  */
 export function resolveAppVersion(pkgVersion: string, commitRef: string | undefined, git: GitInfo): string {

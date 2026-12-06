@@ -18,7 +18,7 @@ const isolationHeaders = {
 export default defineConfig({
   plugins: [devSamples(fileURLToPath(new URL("./dev-samples", import.meta.url))), serviceWorker()],
   define: {
-    __APP_VERSION__: JSON.stringify(resolveAppVersion(pkg.version, process.env.COMMIT_REF, localGit)),
+    __APP_VERSION__: JSON.stringify(resolveAppVersion(pkg.version, process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.COMMIT_REF, localGit)),
     __TRANSFORMERS_VERSION__: JSON.stringify(pkg.dependencies["@huggingface/transformers"]),
     __ONNXRUNTIME_VERSION__: JSON.stringify(pkg.dependencies["onnxruntime-web"]),
   },

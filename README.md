@@ -17,9 +17,9 @@ npm run build    # type check and production build into dist/
 npm run preview  # serve the production build locally
 ```
 
-## Deployment (Netlify)
+## Deployment (Vercel)
 
-Connect the repository to Netlify. The build command (`npm run build`) and publish directory (`dist`) are read from `netlify.toml`. The same file sets the `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers required for cross-origin isolation (multi-threaded WebAssembly).
+Connect the repository to Vercel. Vercel detects Vite and uses `npm run build` with the `dist` output directory. `vercel.json` overrides the install command to set `ONNXRUNTIME_NODE_INSTALL=skip` to skip the CUDA download of `onnxruntime-node`. The same file sets the `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers required for cross-origin isolation (multi-threaded WebAssembly).
 
 ## Offline use
 
@@ -29,7 +29,7 @@ The service worker is not registered by the development server. A new deploy ins
 
 ## Testing on a phone
 
-Microphone access and service workers require HTTPS. Use a Netlify deploy preview, or expose the dev server through a tunnel, for example:
+Microphone access and service workers require HTTPS. Use a Vercel preview deployment, or expose the dev server through a tunnel, for example:
 
 ```
 cloudflared tunnel --url http://localhost:5173

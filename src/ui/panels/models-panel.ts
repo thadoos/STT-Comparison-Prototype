@@ -47,7 +47,7 @@ export function createModelsPanel(store: Store<AppState>, actions: ModelsPanelAc
     h(
       "p",
       null,
-      "Models are stored in this browser. Each site address (for example localhost, a tunnel or Netlify) has its own copy. WebGPU and WASM use different model files, so each backend is downloaded and deleted on its own. Downloads queue up and run one at a time; only downloaded models can be chosen on the Record and Live pages.",
+      "Models are stored in this browser. Each site address (for example localhost, a tunnel or Vercel) has its own copy. WebGPU and WASM use different model files, so each backend is downloaded and deleted on its own. Downloads queue up and run one at a time; only downloaded models can be chosen on the Record and Live pages.",
     ),
     reason,
     browser,
