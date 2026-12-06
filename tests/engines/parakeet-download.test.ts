@@ -184,6 +184,118 @@ describe("fetchFile", () => {
     });
   });
 
+  describe("retry budget", () => {
+    it("counts only consecutive failures without progress, so a long file can resume many times", async () => {
+      const cache = fakeCache();
+      const calls: (string | undefined)[] = [];
+      // Each connection delivers one more byte, then drops. Five bytes need four resumes.
+      const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+        const range = new Headers(init?.headers).get("range") ?? undefined;
+        calls.push(range);
+        const from = range ? Number(/bytes=(\d+)-/.exec(range)?.[1]) : 0;
+        if (from === 4) return chunked([[5]], { "content-length": "1", "content-range": "bytes 4-4/5" }, 206);
+        const headers: Record<string, string> = range ? { "content-length": String(5 - from), "content-range": `bytes ${from}-4/5` } : { "content-length": "5" };
+        const res = dropping([[from + 1]], headers);
+        return range ? new Response(res.body, { headers, status: 206 }) : res;
+      });
+
+      const data = await fetchFile(cache, URL_A, () => {}, asFetch(fetchFn), { retryDelayMs: 0, maxRetries: 1 });
+
+      expect([...data]).toEqual([1, 2, 3, 4, 5]);
+      expect(calls).toEqual([undefined, "bytes=1-", "bytes=2-", "bytes=3-", "bytes=4-"]);
+    });
+
+    it.each([408, 429, 500, 503])("retries a %i response and then succeeds", async (status) => {
+      const cache = fakeCache();
+      let call = 0;
+      const fetchFn = vi.fn(async () => (++call === 1 ? new Response("busy", { status }) : chunked([[1, 2]], { "content-length": "2" })));
+
+      const data = await fetchFile(cache, URL_A, () => {}, asFetch(fetchFn), NO_WAIT);
+
+      expect([...data]).toEqual([1, 2]);
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+    });
+
+    it("gives up on a server error that never clears", async () => {
+      const cache = fakeCache();
+      const fetchFn = vi.fn(async () => new Response("busy", { status: 503 }));
+
+      await expect(fetchFile(cache, URL_A, () => {}, asFetch(fetchFn), { retryDelayMs: 0, maxRetries: 2 })).rejects.toThrow(/503/);
+      expect(fetchFn).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  describe("resuming a download from an earlier attempt", () => {
+    const opts = { ...NO_WAIT, partBytes: 4 };
+    const putPart = (cache: ReturnType<typeof fakeCache>, i: number, data: number[]) =>
+      cache.put(`${URL_A}.part-${i}`, new Response(new Uint8Array(data), { headers: { "content-length": String(data.length) } }));
+
+    it("continues after the full parts already in the cache instead of starting over", async () => {
+      const cache = fakeCache();
+      await putPart(cache, 0, [1, 2, 3, 4]);
+      await putPart(cache, 1, [5, 6, 7, 8]);
+      const calls: (string | undefined)[] = [];
+      const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+        calls.push(new Headers(init?.headers).get("range") ?? undefined);
+        return chunked([[9, 10]], { "content-length": "2", "content-range": "bytes 8-9/10" }, 206);
+      });
+      const progress: [number, number][] = [];
+
+      const data = await fetchFile(cache, URL_A, (l, t) => progress.push([l, t]), asFetch(fetchFn), opts);
+
+      expect(calls).toEqual(["bytes=8-"]);
+      expect([...data]).toEqual(bytes(10));
+      expect(progress[0]).toEqual([8, 10]);
+      expect(cache.store.get(URL_A)?.headers.get("x-parts")).toBe("3");
+      expect(cache.store.get(`${URL_A}.part-2`)?.body.byteLength).toBe(2);
+    });
+
+    it("ignores a trailing part that is not full size", async () => {
+      const cache = fakeCache();
+      await putPart(cache, 0, [1, 2, 3, 4]);
+      await putPart(cache, 1, [5, 6]);
+      const calls: (string | undefined)[] = [];
+      const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+        calls.push(new Headers(init?.headers).get("range") ?? undefined);
+        return chunked([[5, 6, 7, 8, 9, 10]], { "content-length": "6", "content-range": "bytes 4-9/10" }, 206);
+      });
+
+      const data = await fetchFile(cache, URL_A, () => {}, asFetch(fetchFn), opts);
+
+      expect(calls).toEqual(["bytes=4-"]);
+      expect([...data]).toEqual(bytes(10));
+    });
+
+    it("starts over when the server ignores the Range request", async () => {
+      const cache = fakeCache();
+      await putPart(cache, 0, [1, 2, 3, 4]);
+      const fetchFn = vi.fn(async () => chunked([bytes(10)], { "content-length": "10" }));
+
+      const data = await fetchFile(cache, URL_A, () => {}, asFetch(fetchFn), opts);
+
+      expect([...data]).toEqual(bytes(10));
+      expect(cache.store.get(URL_A)?.headers.get("x-parts")).toBe("3");
+    });
+
+    it("starts over when a counted part cannot be read back", async () => {
+      const cache = fakeCache();
+      await putPart(cache, 0, [9, 9, 9, 9]);
+      const realMatch = cache.match.bind(cache);
+      let reads = 0;
+      cache.match = async (url: string) => (url === `${URL_A}.part-0` && ++reads > 1 ? undefined : realMatch(url));
+      let call = 0;
+      const fetchFn = vi.fn(async () =>
+        ++call === 1
+          ? chunked([[5, 6, 7, 8, 9, 10]], { "content-length": "6", "content-range": "bytes 4-9/10" }, 206)
+          : chunked([bytes(10)], { "content-length": "10" }),
+      );
+
+      const data = await fetchFile(cache, URL_A, () => {}, asFetch(fetchFn), opts);
+
+      expect([...data]).toEqual(bytes(10));
+    });
+  });
+
   it("downloads a file with no content-length as one entry", async () => {
     const cache = fakeCache();
     const fetchFn = async () => chunked([[1, 2], [3]], {});

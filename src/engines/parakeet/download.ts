@@ -1,7 +1,7 @@
 export type CacheLike = Pick<Cache, "match" | "put">;
 
 export interface DownloadOptions {
-  /** Reconnections after a dropped or short transfer before giving up. */
+  /** Consecutive failed attempts without new progress before giving up. */
   maxRetries?: number;
   /** Pause before the nth retry is `retryDelayMs * n`. */
   retryDelayMs?: number;
@@ -19,6 +19,32 @@ const DEFAULT_PART_BYTES = 64 * 1024 * 1024;
 class FatalError extends Error {}
 
 const partUrl = (url: string, index: number): string => `${url}.part-${index}`;
+
+/** Timeouts, rate limiting and server errors pass; any other HTTP error status is final. */
+const RETRYABLE_STATUS = (status: number): boolean => status === 408 || status === 429 || status >= 500;
+
+/** How many leading parts of `url` are in the cache at exactly `partBytes` each. */
+async function countFullParts(cache: CacheLike, url: string, partBytes: number): Promise<number> {
+  let n = 0;
+  for (;;) {
+    const part = await cache.match(partUrl(url, n));
+    if (!part || Number(part.headers.get("content-length")) !== partBytes) return n;
+    n++;
+  }
+}
+
+/** Copies the first `count` cached parts into `out`; false when one is missing or the wrong size. */
+async function fillFromParts(cache: CacheLike, url: string, out: Uint8Array, count: number, partBytes: number): Promise<boolean> {
+  if (count * partBytes > out.byteLength) return false;
+  for (let i = 0; i < count; i++) {
+    const part = await cache.match(partUrl(url, i));
+    if (!part) return false;
+    const bytes = await readBytes(part);
+    if (bytes.byteLength !== partBytes) return false;
+    out.set(bytes, i * partBytes);
+  }
+  return true;
+}
 
 /** Parses the total size from `Content-Range: bytes a-b/total`. */
 function rangeTotal(res: Response): number {
@@ -77,20 +103,40 @@ export async function fetchFile(
   }
   let out = null as Uint8Array<ArrayBuffer> | null;
   let chunks: Uint8Array[] = [];
-  let loaded = 0;
+  // Full parts left in the cache by an earlier attempt (stopped, timed out or failed) are reused.
+  let prefill = await countFullParts(cache, url, partBytes);
+  let loaded = prefill * partBytes;
+  let written = loaded;
   let total = 0;
-  let written = 0;
-  for (let attempt = 0; ; attempt++) {
+  let best = 0;
+  let failures = 0;
+  for (;;) {
     try {
       const res = await fetchFn(url, loaded > 0 ? { headers: { Range: `bytes=${loaded}-` } } : undefined);
-      if (!res.ok || !res.body) throw new FatalError(`Download failed (${res.status}): ${url}`);
+      if (!res.ok || !res.body) {
+        const message = `Download failed (${res.status}): ${url}`;
+        throw RETRYABLE_STATUS(res.status) ? new Error(message) : new FatalError(message);
+      }
       if (loaded > 0 && res.status !== 206) {
         loaded = 0;
         written = 0;
+        prefill = 0;
         chunks = [];
       }
       total = rangeTotal(res) || loaded + (Number(res.headers.get("content-length")) || 0);
       if (total > 0 && out?.byteLength !== total) out = new Uint8Array(total);
+      if (prefill > 0) {
+        if (!out || !(await fillFromParts(cache, url, out, prefill, partBytes))) {
+          // The parts cannot be used: drop this response and download from the start.
+          await res.body.cancel();
+          loaded = 0;
+          written = 0;
+          prefill = 0;
+          continue;
+        }
+        prefill = 0;
+        onProgress(loaded, total);
+      }
       const reader = res.body.getReader();
       for (;;) {
         const { done, value } = await reader.read();
@@ -103,7 +149,7 @@ export async function fetchFile(
         }
         loaded += value.byteLength;
         while (out && total > partBytes && loaded - written >= partBytes) {
-          await put(cache, partUrl(url, written / partBytes), out.slice(written, written + partBytes), {});
+          await put(cache, partUrl(url, written / partBytes), out.subarray(written, written + partBytes), { "content-length": String(partBytes) });
           written += partBytes;
         }
         onProgress(loaded, total);
@@ -111,8 +157,16 @@ export async function fetchFile(
       if (total > 0 && loaded !== total) throw new Error(`Incomplete download (${loaded} of ${total} bytes): ${url}`);
       break;
     } catch (err) {
-      if (err instanceof FatalError || attempt >= maxRetries) throw err;
-      await new Promise((resolve) => setTimeout(resolve, retryDelayMs * (attempt + 1)));
+      if (err instanceof FatalError) throw err;
+      // The limit is on consecutive failures that made no progress, not on the whole file: a
+      // multi-gigabyte transfer drops several times and each resume gets a fresh budget.
+      if (loaded > best) {
+        best = loaded;
+        failures = 0;
+      }
+      if (failures >= maxRetries) throw err;
+      failures++;
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs * failures));
     }
   }
   if (!out) {
@@ -126,7 +180,7 @@ export async function fetchFile(
   if (loaded <= partBytes) {
     await put(cache, url, out, { "content-length": String(loaded) });
   } else {
-    if (written < loaded) await put(cache, partUrl(url, written / partBytes), out.slice(written), {});
+    if (written < loaded) await put(cache, partUrl(url, written / partBytes), out.subarray(written), { "content-length": String(loaded - written) });
     await put(cache, url, null, { "content-length": String(loaded), "x-parts": String(Math.ceil(loaded / partBytes)) });
   }
   return out;
