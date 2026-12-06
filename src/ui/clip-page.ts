@@ -26,7 +26,7 @@ export function createClipPage(store: Store<AppState>, actions: ClipActions): Cl
     h(
       "div",
       { class: "clips-header clip-page-header" },
-      h("a", { class: "button button-text back-link", href: resultsHash() }, "Back to comparison"),
+      h("a", { class: "button button-text back-link", href: resultsHash() }, "← Back to comparison"),
       heading,
       nav,
       h("p", { class: "page-sub" }, "The reference, tags and each model's transcript for this clip."),
@@ -70,7 +70,7 @@ export function createClipPage(store: Store<AppState>, actions: ClipActions): Cl
           "p",
           { class: "empty-state" },
           "This clip does not exist. It may have been deleted. ",
-          h("a", { href: resultsHash() }, "Back to the comparison"),
+          h("a", { href: resultsHash() }, "← Back to the comparison"),
           ".",
         ),
       );
