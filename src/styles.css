@@ -1857,6 +1857,28 @@ dialog.confirm .button-danger:hover:not(:disabled) {
   border-radius: var(--radius-card);
 }
 
+.model-family {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.model-family:last-child {
+  border-bottom: none;
+}
+
+.model-family-name {
+  margin: 0;
+  padding: 12px 10px 0 18px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.model-family-models {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .model-item {
   padding: 12px 10px 10px 18px;
   border-bottom: 1px solid var(--hairline);

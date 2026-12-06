@@ -49,7 +49,7 @@ export function loadSettings(): Settings {
 }
 
 /**
- * Bare Whisper model ids in the stored selection, from settings saved before models were chosen
+ * Bare local model ids in the stored selection, from settings saved before models were chosen
  * per backend. They are migrated to variants once the device's backends and downloads are known.
  */
 export function legacySelectedModels(): ModelId[] {

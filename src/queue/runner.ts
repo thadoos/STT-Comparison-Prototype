@@ -117,7 +117,7 @@ function countRevisions(events: LogEntry["events"]): number {
 }
 
 /**
- * Runs queued clips through local Whisper variants (a model on one backend), variant by variant
+ * Runs queued clips through local model variants (a model on one backend), variant by variant
  * (spec section 11). Runs never download models: a variant whose files are missing is skipped.
  * Each batch takes every pending run; runs enqueued during a batch wait for the next one.
  */
@@ -159,7 +159,7 @@ export class QueueRunner {
     else this.idleListeners.add(cb as () => void);
   }
 
-  /** Queues `clip` for each Whisper variant in `variants` (Web Speech is skipped). A run already pending is not added twice. */
+  /** Queues `clip` for each local variant in `variants` (Web Speech is skipped). A run already pending is not added twice. */
   enqueue(clip: Clip, variants: readonly VariantKey[]): void {
     for (const variant of variants) {
       if (!isLocalVariantKey(variant)) continue;

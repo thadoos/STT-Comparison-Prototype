@@ -29,7 +29,7 @@ function mean(xs: number[]): number | null {
 }
 
 /**
- * One summary per variant, in display order. `legacy` assigns older Whisper entries that name no
+ * One summary per variant, in display order. `legacy` assigns older local-model entries that name no
  * backend (see `entryVariantKey`).
  */
 export function summarise(entries: LogEntry[], legacy: LocalBackend, condition?: Condition): ModelSummary[] {

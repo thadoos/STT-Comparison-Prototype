@@ -66,7 +66,7 @@ export function buildMatrix(
   clips: Clip[],
   entries: { key: number; entry: LogEntry }[],
   metric: MatrixMetric,
-  /** Backend for older Whisper entries that name none (see `entryVariantKey`). */
+  /** Backend for older local-model entries that name none (see `entryVariantKey`). */
   legacy: LocalBackend,
 ): Matrix {
   // Latest non-warmup entry per clip and variant (later entries win), as in rowsForClip.

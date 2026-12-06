@@ -1,5 +1,5 @@
 import { backendUnavailableReason } from "../../device/backends";
-import { approxSizeMb, CATALOGUE } from "../../models/catalogue";
+import { approxSizeMb, localFamilyGroups, type CatalogueEntry } from "../../models/catalogue";
 import { BACKEND_LABELS, variantKey } from "../../models/variant";
 import type { AppState, Store } from "../../state/store";
 import { LOCAL_BACKENDS, type LocalModelId, type LocalVariantKey } from "../../types";
@@ -14,9 +14,7 @@ export interface ModelsPanelActions {
   blockedReason(): string | null;
 }
 
-const LOCAL = CATALOGUE.filter((e) => e.engine === "local");
-
-/** Model manager (spec section 10): each Whisper model has a WebGPU and a WASM variant, downloaded separately. */
+/** Model manager (spec section 10): models are grouped by family; each has a WebGPU and a WASM variant, downloaded separately. */
 export function createModelsPanel(store: Store<AppState>, actions: ModelsPanelActions): Panel {
   let unsubscribe: (() => void) | null = null;
   const panel = createPanel("Models", {
@@ -74,7 +72,7 @@ export function createModelsPanel(store: Store<AppState>, actions: ModelsPanelAc
     deleteAll.disabled = blocked;
     const focusedKey = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.key : undefined;
     const f16 = s.backendDetected?.hasShaderF16 ?? false;
-    const variantRow = (entry: (typeof LOCAL)[number], backend: (typeof LOCAL_BACKENDS)[number]): HTMLElement => {
+    const variantRow = (entry: CatalogueEntry, backend: (typeof LOCAL_BACKENDS)[number]): HTMLElement => {
       const key = variantKey(entry.id as LocalModelId, backend);
       const st = s.modelStates[key];
       const unavailable = backendUnavailableReason(s.backendDetected, backend);
@@ -128,15 +126,26 @@ export function createModelsPanel(store: Store<AppState>, actions: ModelsPanelAc
       );
     };
     list.replaceChildren(
-      ...LOCAL.map((entry) =>
+      ...localFamilyGroups().map(({ family, entries }) =>
         h(
           "li",
-          { class: "model-item" },
-          h("h3", { class: "model-name" }, entry.label),
+          { class: "model-family" },
+          h("h3", { class: "model-family-name" }, family.label),
           h(
             "ul",
-            { class: "model-variants", "aria-label": `${entry.label} backends` },
-            ...LOCAL_BACKENDS.map((b) => variantRow(entry, b)),
+            { class: "model-family-models", "aria-label": `${family.label} models` },
+            ...entries.map((entry) =>
+              h(
+                "li",
+                { class: "model-item" },
+                h("h4", { class: "model-name" }, entry.label),
+                h(
+                  "ul",
+                  { class: "model-variants", "aria-label": `${entry.label} backends` },
+                  ...LOCAL_BACKENDS.map((b) => variantRow(entry, b)),
+                ),
+              ),
+            ),
           ),
         ),
       ),

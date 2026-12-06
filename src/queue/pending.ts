@@ -5,7 +5,7 @@ import type { Clip, LocalBackend, LocalVariantKey } from "../types";
 import type { RunState } from "./runner";
 
 /**
- * Clips with Whisper variants that have not been run yet: no run state and no measured log entry.
+ * Clips with local variants that have not been run yet: no run state and no measured log entry.
  * Clips with nothing left to run are omitted. `legacy` assigns older entries without a backend.
  */
 export function unprocessedRuns(

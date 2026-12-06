@@ -3,7 +3,7 @@ import type { LocalVariantKey } from "../types";
 export interface PendingRun {
   clipId: string;
   clipIndex: number;
-  /** The run target: a Whisper model on one backend. */
+  /** The run target: a local model on one backend. */
   variant: LocalVariantKey;
 }
 

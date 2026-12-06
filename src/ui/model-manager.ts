@@ -38,7 +38,7 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** "Whisper tiny.en (WebGPU)". */
+/** "Whisper tiny.en (WebGPU)", "Moonshine tiny (WASM)". */
 export function variantTitle(variant: LocalVariantKey): string {
   const v = localVariantOf(variant);
   return `${getEntry(v.model).label} (${BACKEND_LABELS[v.backend]})`;

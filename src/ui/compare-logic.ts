@@ -33,7 +33,7 @@ export function cellView(metric: MatrixMetric, cell: MatrixCell | undefined, wai
 }
 
 /**
- * The column sub-label of a variant: its backend ("WebGPU", "WASM") for Whisper, and for Web Speech
+ * The column sub-label of a variant: its backend ("WebGPU", "WASM") for local models, and for Web Speech
  * the distinct processing labels ("Cloud", "On-device") its entries report, in order of first use.
  */
 export function backendLabels(variant: VariantKey, entries: LogEntry[]): string[] {

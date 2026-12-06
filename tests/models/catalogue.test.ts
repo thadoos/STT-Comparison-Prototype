@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approxSizeMb, CATALOGUE, filesToDelete, getEntry, requiredFiles, selectDtype } from "../../src/models/catalogue";
+import { approxSizeMb, CATALOGUE, filesToDelete, getEntry, localFamilyGroups, requiredFiles, selectDtype } from "../../src/models/catalogue";
 
 describe("selectDtype", () => {
   it("uses fp32 encoder and q4 decoder for base on webgpu", () => {
@@ -81,3 +81,16 @@ describe("filesToDelete", () => {
     expect(filesToDelete("whisper-base.en", gpu, null)).toEqual(requiredFiles("whisper-base.en", gpu));
   });
 });
+
+describe("localFamilyGroups", () => {
+  it("groups local models by family in catalogue order and leaves out Web Speech", () => {
+    const groups = localFamilyGroups();
+    expect(groups.map((g) => g.family.label)).toEqual(["Whisper", "Distil-Whisper", "Moonshine"]);
+    expect(groups.map((g) => g.entries.map((e) => e.id))).toEqual([
+      ["whisper-tiny.en", "whisper-base.en", "whisper-small.en", "whisper-medium.en", "whisper-large-v3-turbo"],
+      ["distil-small.en", "distil-large-v3.5"],
+      ["moonshine-tiny", "moonshine-base"],
+    ]);
+  });
+});
+

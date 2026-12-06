@@ -2,7 +2,7 @@ import type { LocalBackend } from "../types";
 import type { DetectedBackend } from "./device-info";
 
 /**
- * Which Whisper backends this device offers. WASM always works; WebGPU only where detection
+ * Which local-model backends this device offers. WASM always works; WebGPU only where detection
  * found an adapter. There is no global backend choice: each run target names its backend.
  */
 export function isBackendAvailable(detected: DetectedBackend | null, backend: LocalBackend): boolean {

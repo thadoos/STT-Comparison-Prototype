@@ -64,6 +64,10 @@ The prototype fails, even if it works, if:
 | Whisper small.en | `onnx-community/whisper-small.en` | |
 | Whisper medium.en | `onnx-community/whisper-medium.en` (verify; may need an alternative repo) | Likely to fail on phones. |
 | Whisper large-v3-turbo | `onnx-community/whisper-large-v3-turbo` | Multilingual. Force `language: "en"`, `task: "transcribe"`. Likely desktop WebGPU only. |
+| Distil-Whisper small.en | `onnx-community/distil-small.en` | Same Whisper pipeline and file layout. |
+| Distil-Whisper large-v3.5 | `onnx-community/distil-large-v3.5-ONNX` | Multilingual vocabulary. Force `language: "en"`, `task: "transcribe"`. Desktop WebGPU class. |
+| Moonshine tiny | `onnx-community/moonshine-tiny-ONNX` | English only. No chunking: clips over 60 s are rejected as `unsupported`. |
+| Moonshine base | `onnx-community/moonshine-base-ONNX` | As Moonshine tiny. |
 | Web Speech API | n/a | Live only. |
 
 The builder verifies each ID and chooses the precision (`dtype`) per backend from current Transformers.js guidance (for example fp16/fp32 encoder with q4 decoder on WebGPU, q8 on WASM). The catalogue is a single typed data file; the chosen `dtype` per backend is recorded in the log.
@@ -76,7 +80,7 @@ Every engine implements this interface. The UI and queue runner depend only on i
 
 ```ts
 interface SttEngine {
-  id: string;                       // e.g. "whisper-local", "web-speech"
+  id: string;                       // e.g. "local", "web-speech"
   label: string;
   mode: "replay" | "live-only";     // replay engines accept saved audio
   init(opts?: object): Promise<void>;          // load model, check support
@@ -96,13 +100,13 @@ interface SttEvent {
 }
 ```
 
-An engine registry mapping engine and model IDs to factories was planned but not built. Engines are constructed directly: the Whisper engine in `src/app.ts` and the Web Speech engine in `src/ui/recording.ts`. Adding an engine means adding an adapter, a catalogue entry and its wiring in those files.
+Local models are organised by **model family** (`src/models/families.ts`). A family says how its models pick a `dtype` per backend, which files they need, how they are run (generate options, chunking, an optional clip-length limit) and how partial text is streamed (`whisper` or plain text streamer). Families: `whisper`, `distil-whisper`, `moonshine`. One local engine and one worker serve every family; each catalogue entry names its family, and `ModelId` is derived from the catalogue. Adding a local model that transformers.js can already load is a catalogue entry (and a family, if it decodes differently). Web Speech stays its own engine, built in `src/ui/recording.ts`. See `2026-12-06-model-families-design.md`.
 
-### 7.3 Local Whisper adapter
+### 7.3 Local model adapter (all families)
 
 - Runs in one dedicated web worker. The main thread never runs inference.
 - Backend check is explicit: request a WebGPU adapter (`navigator.gpu?.requestAdapter()`). The result (and the reason when WebGPU is absent) only says which backends the device offers; WASM is always available. The Info panel shows it as "Available backends".
-- There is no global backend setting. A run target is a **variant**: a Whisper model on one backend, keyed `<model>@<backend>` (for example `whisper-tiny.en@wasm`); Web Speech is the single target `web-speech`. Variants are used for selection, scheduling and result grouping. WASM and WebGPU use different model files (different `dtype`), so each variant is downloaded, cached and deleted on its own. Loading a variant runs on the backend it names; WebGPU never falls back to WASM: if it is unavailable, the load fails with an `unsupported` error. The same model on the other backend is a different variant and is loaded again.
+- There is no global backend setting. A run target is a **variant**: a local model on one backend, keyed `<model>@<backend>` (for example `whisper-tiny.en@wasm`); Web Speech is the single target `web-speech`. Variants are used for selection, scheduling and result grouping. WASM and WebGPU use different model files (different `dtype`), so each variant is downloaded, cached and deleted on its own. Loading a variant runs on the backend it names; WebGPU never falls back to WASM: if it is unavailable, the load fails with an `unsupported` error. The same model on the other backend is a different variant and is loaded again.
 - WASM thread count: log `crossOriginIsolated` and the thread count actually configured.
 - Only one variant is loaded at a time. Loading a different variant first disposes the current one.
 - Interim text: use the Transformers.js streamer callback to emit `interim` events as tokens decode. `firstTextMs` is the time to the first decoded token. If streaming proves unreliable, fall back to final text only and set `firstTextMs` equal to `processingMs`.
@@ -187,7 +191,8 @@ One entry per clip per engine run. The schema from the requirements (`docs/requi
   "clipId": "...",
   "source": "own",
   "tags": { "condition": "simulated-moderate", "type": "command", "note": "" },
-  "engine": "whisper-local",
+  "engine": "local",
+  "family": "whisper",
   "model": "whisper-base.en",
   "backend": "webgpu | wasm | n/a",
   "backendDetail": { "dtype": { "encoder_model": "fp32", "decoder_model_merged": "q4" }, "threads": null, "crossOriginIsolated": true, "processing": null },
@@ -265,8 +270,8 @@ src/
   ui/          components (mic button, level meter, model selector, clip list, result rows, panels)
   audio/       recorder, worklet, resample, wav
   store/       IndexedDB clip and log store, settings (localStorage)
-  engines/     types, registry, whisper/ (adapter, worker), web-speech/
-  models/      catalogue, cache manager
+  engines/     types, local/ (adapter, worker), web-speech/
+  models/      catalogue, families (registry), variants, cache manager
   queue/       queue runner
   metrics/     normaliser, wer/cer, summaries
   log/         schema types, export
@@ -304,7 +309,7 @@ netlify.toml
 
 ## 21. Later extensions (design for, do not build)
 
-- More local engines behind the same interface: Moonshine, Parakeet, Distil-Whisper, Qwen3-ASR-0.6B (no browser build found as of December 2026), sherpa-onnx streaming models.
+- More local engines behind the same interface: Parakeet, Qwen3-ASR-0.6B (no browser build found as of December 2026), sherpa-onnx streaming models.
 - Live chunked Whisper with voice-activity detection.
 - Simulated live replay of saved clips as paced chunks.
 - Server streaming engines (Deepgram, AssemblyAI) via a small backend issuing short-lived tokens.

@@ -64,7 +64,7 @@ export function variantOf(key: VariantKey): Variant {
 
 export function localVariantOf(key: LocalVariantKey): LocalVariant {
   const v = variantOf(key);
-  if (v.backend === null) throw new Error(`Not a Whisper variant: ${key}`);
+  if (v.backend === null) throw new Error(`Not a local variant: ${key}`);
   return v;
 }
 
@@ -96,7 +96,7 @@ export function sortVariants(keys: Iterable<VariantKey>): VariantKey[] {
 }
 
 /**
- * The variant a log entry belongs to. Whisper entries carry their backend; older entries for runs
+ * The variant a log entry belongs to. Local-model entries carry their backend; older entries for runs
  * that never loaded a model have backend "n/a" and are assigned to `legacy`, the backend the
  * device used before backends were chosen per variant.
  */
@@ -111,7 +111,7 @@ export interface VariantAvailability {
 }
 
 /**
- * Variants that can be chosen for a run: downloaded Whisper variants on an available backend
+ * Variants that can be chosen for a run: downloaded local variants on an available backend
  * (not mid-download), then Web Speech where supported.
  */
 export function selectableVariants(
@@ -161,7 +161,7 @@ export function migrateClipModels(
   return sortVariants(out);
 }
 
-/** Clip id to model to the backend of its latest Whisper entry that names one. */
+/** Clip id to model to the backend of its latest local-model entry that names one. */
 export function latestEntryBackends(
   entries: readonly Pick<LogEntry, "clipId" | "model" | "backend">[],
 ): Map<string, Map<ModelId, LocalBackend>> {

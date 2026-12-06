@@ -18,7 +18,7 @@ const ACTIVE: readonly RunState["status"][] = ["queued", "loading", "running"];
 
 /**
  * One row per variant the clip was recorded with or has run on, in display order. `legacy`
- * assigns older Whisper entries that name no backend (see `entryVariantKey`).
+ * assigns older local-model entries that name no backend (see `entryVariantKey`).
  */
 export function rowsForClip(
   clip: Clip,

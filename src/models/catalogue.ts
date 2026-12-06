@@ -165,6 +165,21 @@ export function getEntry(id: ModelId): CatalogueEntry {
   return entry;
 }
 
+/** Local models grouped by family, in catalogue order (Web Speech has no family and is left out). */
+export function localFamilyGroups(): { family: ModelFamily; entries: CatalogueEntry[] }[] {
+  const groups = new Map<FamilyId, { family: ModelFamily; entries: CatalogueEntry[] }>();
+  for (const entry of CATALOGUE) {
+    if (entry.engine !== "local" || !entry.family) continue;
+    let group = groups.get(entry.family);
+    if (!group) {
+      group = { family: getFamily(entry.family), entries: [] };
+      groups.set(entry.family, group);
+    }
+    group.entries.push(entry);
+  }
+  return [...groups.values()];
+}
+
 /** The family and size of a local model; Web Speech has neither. */
 function localSpec(id: ModelId): { entry: CatalogueEntry; family: ModelFamily; size: "small" | "large" } {
   const entry = getEntry(id);
