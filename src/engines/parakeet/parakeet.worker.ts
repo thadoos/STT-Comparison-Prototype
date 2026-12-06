@@ -22,7 +22,8 @@ function post(msg: WorkerToMain): void {
   ctx.postMessage(msg);
 }
 
-async function loadGpuOrt(numThreads: number): Promise<Ort> {
+/** The runtime that runs the encoder on either backend (the build the transformers.js worker uses). */
+async function loadEncoderOrt(numThreads: number): Promise<Ort> {
   const gpu = await import("onnxruntime-web/webgpu");
   gpu.env.wasm.wasmPaths = { mjs: gpuWasmMjsUrl, wasm: gpuWasmUrl };
   gpu.env.wasm.numThreads = numThreads;
@@ -37,8 +38,9 @@ async function disposeModel(): Promise<void> {
 
 async function load(req: LoadRequest): Promise<void> {
   await disposeModel();
-  ort.env.wasm.numThreads = req.numThreads;
-  const gpuOrt = req.device === "webgpu" ? await loadGpuOrt(req.numThreads) : undefined;
+  // The plain build hangs with threads inside a worker; it only runs two small graphs, so one thread.
+  ort.env.wasm.numThreads = 1;
+  const encoderOrt = await loadEncoderOrt(req.numThreads);
   const start = performance.now();
   const cache = await caches.open(CACHE_NAME);
   const bytes = new Map<string, Uint8Array>();
@@ -61,7 +63,7 @@ async function load(req: LoadRequest): Promise<void> {
   };
   model = await ParakeetModel.create({
     ort: ort as unknown as Ort,
-    gpuOrt,
+    encoderOrt,
     device: req.device,
     files: {
       encoder: find((n) => n.startsWith("encoder-model") && !n.endsWith(".data")),

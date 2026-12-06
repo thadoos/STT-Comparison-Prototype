@@ -21,11 +21,15 @@ export interface ParakeetFiles {
 export interface ParakeetInit {
   /**
    * The plain WebAssembly runtime. It runs the mel preprocessor and the per-step decoder (the
-   * preprocessor graph does not load on the WebGPU build), and the encoder on the wasm device.
+   * preprocessor graph does not load on the WebGPU build). It is also the encoder's runtime unless
+   * `encoderOrt` is given.
    */
   ort: Ort;
-  /** The WebGPU runtime, which runs the encoder on the webgpu device. Required for that device. */
-  gpuOrt?: Ort;
+  /**
+   * The runtime for the encoder: the WebGPU build, which also runs WebAssembly with threads inside
+   * a worker (the plain build hangs there). Required for the webgpu device.
+   */
+  encoderOrt?: Ort;
   /** Where the encoder runs. */
   device: "webgpu" | "wasm";
   files: ParakeetFiles;
@@ -44,9 +48,9 @@ export class ParakeetModel {
     private readonly vocab: string[],
   ) {}
 
-  static async create({ ort, gpuOrt, device, files }: ParakeetInit): Promise<ParakeetModel> {
-    if (device === "webgpu" && !gpuOrt) throw new Error("The webgpu runtime is required for the webgpu device");
-    const encoderOrt = device === "webgpu" && gpuOrt ? gpuOrt : ort;
+  static async create({ ort, encoderOrt: encoderRuntime, device, files }: ParakeetInit): Promise<ParakeetModel> {
+    if (device === "webgpu" && !encoderRuntime) throw new Error("An encoder runtime is required for the webgpu device");
+    const encoderOrt = encoderRuntime ?? ort;
     const wasm: OrtNamespace.InferenceSession.SessionOptions = { executionProviders: ["wasm"] };
     const encoderOptions: OrtNamespace.InferenceSession.SessionOptions = {
       executionProviders: [device],

@@ -42,7 +42,7 @@ describe("ParakeetModel runtimes", () => {
 
   it("builds the preprocessor and decoder on the wasm runtime and the encoder on the webgpu runtime", async () => {
     const log: string[] = [];
-    const model = await ParakeetModel.create({ ort: fakeOrt("wasm", log), gpuOrt: fakeOrt("gpu", log), device: "webgpu", files });
+    const model = await ParakeetModel.create({ ort: fakeOrt("wasm", log), encoderOrt: fakeOrt("gpu", log), device: "webgpu", files });
     // The fake derives roles from creation order, so create order must be preprocessor, encoder, decoder.
     expect(log).toEqual(["create preprocessor on wasm with wasm", "create encoder on gpu with webgpu", "create decoder on wasm with wasm"]);
     expect(await model.transcribe(new Float32Array(16000))).toBe("");
@@ -55,7 +55,15 @@ describe("ParakeetModel runtimes", () => {
     expect(log).toEqual(["create preprocessor on wasm with wasm", "create encoder on wasm with wasm", "create decoder on wasm with wasm"]);
   });
 
-  it("requires a webgpu runtime for the webgpu device", async () => {
-    await expect(ParakeetModel.create({ ort: fakeOrt("wasm", []), device: "webgpu", files })).rejects.toThrow(/webgpu runtime/i);
+  it("can run the encoder on a separate runtime on the wasm device too", async () => {
+    const log: string[] = [];
+    const model = await ParakeetModel.create({ ort: fakeOrt("wasm", log), encoderOrt: fakeOrt("threaded", log), device: "wasm", files });
+    expect(log).toEqual(["create preprocessor on wasm with wasm", "create encoder on threaded with wasm", "create decoder on wasm with wasm"]);
+    await model.transcribe(new Float32Array(16000));
+    expect(log.slice(3)).toEqual(["preprocessor.run on wasm", "encoder.run on threaded", "decoder.run on wasm"]);
+  });
+
+  it("requires an encoder runtime for the webgpu device", async () => {
+    await expect(ParakeetModel.create({ ort: fakeOrt("wasm", []), device: "webgpu", files })).rejects.toThrow(/encoder runtime/i);
   });
 });
