@@ -1,11 +1,14 @@
-import * as ort from "onnxruntime-web/webgpu";
-// Self-hosted ONNX Runtime files, as in the transformers.js worker.
-import ortWasmMjsUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url";
-import ortWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
+import * as ort from "onnxruntime-web/wasm";
+// Self-hosted ONNX Runtime files. The plain WebAssembly build runs the preprocessor and decoder
+// (the preprocessor graph fails to load on the WebGPU build); the WebGPU build runs the encoder.
+import ortWasmMjsUrl from "onnxruntime-web/ort-wasm-simd-threaded.mjs?url";
+import ortWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
+import gpuWasmMjsUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url";
+import gpuWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
 import { CACHE_NAME } from "../../models/cache";
 import { getFamily } from "../../models/families";
 import { classifyError, type DisposeRequest, type LoadRequest, type MainToWorker, type TranscribeRequest, type WorkerToMain } from "../local/protocol";
-import { cachedResponse } from "./download";
+import { cachedResponse, readBytes } from "./download";
 import { ParakeetModel, type Ort } from "./model";
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -19,6 +22,13 @@ function post(msg: WorkerToMain): void {
   ctx.postMessage(msg);
 }
 
+async function loadGpuOrt(numThreads: number): Promise<Ort> {
+  const gpu = await import("onnxruntime-web/webgpu");
+  gpu.env.wasm.wasmPaths = { mjs: gpuWasmMjsUrl, wasm: gpuWasmUrl };
+  gpu.env.wasm.numThreads = numThreads;
+  return gpu as unknown as Ort;
+}
+
 async function disposeModel(): Promise<void> {
   const current = model;
   model = null;
@@ -28,6 +38,7 @@ async function disposeModel(): Promise<void> {
 async function load(req: LoadRequest): Promise<void> {
   await disposeModel();
   ort.env.wasm.numThreads = req.numThreads;
+  const gpuOrt = req.device === "webgpu" ? await loadGpuOrt(req.numThreads) : undefined;
   const start = performance.now();
   const cache = await caches.open(CACHE_NAME);
   const bytes = new Map<string, Uint8Array>();
@@ -40,7 +51,7 @@ async function load(req: LoadRequest): Promise<void> {
       lastPost = now;
       post({ type: "progress", reqId: req.reqId, file, loaded, total });
     });
-    bytes.set(file, new Uint8Array(await res.arrayBuffer()));
+    bytes.set(file, await readBytes(res));
   }
   const find = (match: (name: string) => boolean): Uint8Array => {
     for (const [name, data] of bytes) if (match(name)) return data;
@@ -48,6 +59,7 @@ async function load(req: LoadRequest): Promise<void> {
   };
   model = await ParakeetModel.create({
     ort: ort as unknown as Ort,
+    gpuOrt,
     device: req.device,
     files: {
       encoder: find((n) => n.startsWith("encoder-model") && !n.endsWith(".data")),

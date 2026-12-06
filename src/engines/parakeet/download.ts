@@ -81,3 +81,40 @@ export async function cachedResponse(
   if (!stored) throw new Error(`Download was not cached: ${url}`);
   return stored;
 }
+
+/**
+ * Reads a response body into one array, chunk by chunk. `arrayBuffer()` on a response of more
+ * than about 2 GB fails in Chrome, which the 2.4 GB fp32 weights would hit.
+ */
+export async function readBytes(res: Response): Promise<Uint8Array> {
+  if (!res.body) return new Uint8Array(0);
+  const size = Number(res.headers.get("content-length")) || 0;
+  const reader = res.body.getReader();
+  if (size > 0) {
+    const out = new Uint8Array(size);
+    let offset = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (offset + value.byteLength > size) throw new Error("Response is longer than its content-length");
+      out.set(value, offset);
+      offset += value.byteLength;
+    }
+    return offset === size ? out : out.subarray(0, offset);
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.byteLength;
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}

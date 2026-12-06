@@ -19,8 +19,14 @@ export interface ParakeetFiles {
 }
 
 export interface ParakeetInit {
+  /**
+   * The plain WebAssembly runtime. It runs the mel preprocessor and the per-step decoder (the
+   * preprocessor graph does not load on the WebGPU build), and the encoder on the wasm device.
+   */
   ort: Ort;
-  /** Where the encoder runs. The mel preprocessor and the per-step decoder always run on WASM. */
+  /** The WebGPU runtime, which runs the encoder on the webgpu device. Required for that device. */
+  gpuOrt?: Ort;
+  /** Where the encoder runs. */
   device: "webgpu" | "wasm";
   files: ParakeetFiles;
 }
@@ -31,22 +37,25 @@ type States = [OrtNamespace.Tensor, OrtNamespace.Tensor];
 export class ParakeetModel {
   private constructor(
     private readonly ort: Ort,
+    private readonly encoderOrt: Ort,
     private readonly preprocessor: OrtNamespace.InferenceSession,
     private readonly encoder: OrtNamespace.InferenceSession,
     private readonly decoder: OrtNamespace.InferenceSession,
     private readonly vocab: string[],
   ) {}
 
-  static async create({ ort, device, files }: ParakeetInit): Promise<ParakeetModel> {
+  static async create({ ort, gpuOrt, device, files }: ParakeetInit): Promise<ParakeetModel> {
+    if (device === "webgpu" && !gpuOrt) throw new Error("The webgpu runtime is required for the webgpu device");
+    const encoderOrt = device === "webgpu" && gpuOrt ? gpuOrt : ort;
     const wasm: OrtNamespace.InferenceSession.SessionOptions = { executionProviders: ["wasm"] };
     const encoderOptions: OrtNamespace.InferenceSession.SessionOptions = {
       executionProviders: [device],
       ...(files.encoderData ? { externalData: [{ path: "encoder-model.onnx.data", data: files.encoderData }] } : {}),
     };
     const preprocessor = await ort.InferenceSession.create(files.preprocessor, wasm);
-    const encoder = await ort.InferenceSession.create(files.encoder, encoderOptions);
+    const encoder = await encoderOrt.InferenceSession.create(files.encoder, encoderOptions);
     const decoder = await ort.InferenceSession.create(files.decoder, wasm);
-    return new ParakeetModel(ort, preprocessor, encoder, decoder, parseVocab(files.vocab));
+    return new ParakeetModel(ort, encoderOrt, preprocessor, encoder, decoder, parseVocab(files.vocab));
   }
 
   async transcribe(audio: Float32Array): Promise<string> {
@@ -56,9 +65,12 @@ export class ParakeetModel {
       waveforms: new Tensor("float32", audio, [1, audio.length]),
       waveforms_lens: new Tensor("int64", BigInt64Array.from([BigInt(audio.length)]), [1]),
     });
+    // Each ONNX Runtime bundle has its own Tensor class, so the encoder's inputs are rebuilt with its own.
+    const rewrap = (t: OrtNamespace.Tensor): OrtNamespace.Tensor =>
+      this.encoderOrt === this.ort ? t : new this.encoderOrt.Tensor(t.type, t.data, t.dims);
     const encoded = await this.encoder.run({
-      audio_signal: features.features as OrtNamespace.Tensor,
-      length: features.features_lens as OrtNamespace.Tensor,
+      audio_signal: rewrap(features.features as OrtNamespace.Tensor),
+      length: rewrap(features.features_lens as OrtNamespace.Tensor),
     });
     const out = encoded.outputs as OrtNamespace.Tensor;
     const frames = Number((encoded.encoded_lengths as OrtNamespace.Tensor).data[0]);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { cachedResponse } from "../../src/engines/parakeet/download";
+import { cachedResponse, readBytes } from "../../src/engines/parakeet/download";
 
 const URL_A = "https://huggingface.co/o/r/resolve/rev/a.bin";
 const NO_WAIT = { retryDelayMs: 0 };
@@ -135,5 +135,27 @@ describe("cachedResponse", () => {
       await expect(cachedResponse(cache, URL_A, () => {}, fetchFn as unknown as typeof fetch, NO_WAIT)).rejects.toThrow(/404/);
       expect(fetchFn).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe("readBytes", () => {
+  it("reads a body of known length into one array", async () => {
+    const res = chunked([[1, 2], [3], [4, 5]], { "content-length": "5" });
+    expect([...(await readBytes(res))]).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("reads a body of unknown length", async () => {
+    const res = chunked([[1, 2], [3]], {});
+    expect([...(await readBytes(res))]).toEqual([1, 2, 3]);
+  });
+
+  it("returns only the bytes received when the body is shorter than content-length", async () => {
+    const res = chunked([[1, 2]], { "content-length": "5" });
+    expect([...(await readBytes(res))]).toEqual([1, 2]);
+  });
+
+  it("fails when the body is longer than content-length", async () => {
+    const res = chunked([[1, 2, 3]], { "content-length": "2" });
+    await expect(readBytes(res)).rejects.toThrow(/longer than/i);
   });
 });
