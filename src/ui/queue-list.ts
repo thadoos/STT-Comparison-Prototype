@@ -1,28 +1,108 @@
-import { variantParts } from "../models/variant";
 import { legacyOf, type AppState, type Store } from "../state/store";
 import type { Clip } from "../types";
 import type { LogEntry } from "../log/schema";
-import { formatDuration, h, setChildren } from "./dom";
+import { formatDuration, h } from "./dom";
 import { clipHash } from "./route";
-import { chipStatus, rowsForClip, sameRows, type RowData } from "./result-rows";
+import { latestWebSpeechText, statusSummary } from "./queue-text";
+import { rowsForClip, sameRows, type RowData } from "./result-rows";
 
 export interface QueueActions {
   play(clip: Clip): void;
   remove(clip: Clip): void;
+  setReference(clip: Clip, text: string): void;
+  useAsReference(clip: Clip, text: string): void;
 }
 
 interface Row {
   clip: Clip;
   root: HTMLElement;
   play: HTMLButtonElement;
-  chips: HTMLUListElement;
+  reference: HTMLInputElement;
+  /** The read-only view of the reference text, shown until Edit is pressed. */
+  shown: HTMLElement;
+  showText(text: string): void;
+  /** What the tester typed that the store has not caught up with yet (saves are debounced). */
+  draft: { value: string | null };
+  suggest: HTMLElement;
+  suggestText: HTMLElement;
+  useButton: HTMLButtonElement;
+  summary: HTMLElement;
+  /** Web Speech text last drawn, so the suggestion only changes when it does. */
+  heard: string;
   rows: RowData[];
 }
 
 function createRow(clip: Clip, actions: QueueActions, getClip: (id: string) => Clip | undefined): Row {
   const current = (): Clip => getClip(clip.id) ?? clip;
   const play = h("button", { type: "button", class: "button button-small", onclick: () => actions.play(current()) }, "Play");
-  const chips = h("ul", { class: "queue-chips", "aria-label": `Models for clip ${clip.index}` });
+  const draft: { value: string | null } = { value: null };
+  const reference = h("input", {
+    type: "text",
+    class: "queue-reference",
+    autocomplete: "off",
+    spellcheck: "false",
+    placeholder: "What was said (Enter to finish)",
+    "aria-label": `Reference text for clip ${clip.index}`,
+    hidden: true,
+  });
+  const shownText = h("span", { class: "queue-ref-text" });
+  const editButton = h("button", { type: "button", class: "button button-small button-text" }, "Edit");
+  const shown = h("div", { class: "queue-ref" }, h("span", { class: "queue-ref-label" }, "Reference"), shownText, editButton);
+  let editing = false;
+  const showText = (text: string): void => {
+    const t = text.trim();
+    shownText.textContent = t === "" ? "Not set" : t;
+    shownText.classList.toggle("is-empty", t === "");
+    editButton.textContent = t === "" ? "Set" : "Edit";
+    editButton.setAttribute("aria-label", `${t === "" ? "Set" : "Edit"} reference text for clip ${clip.index}`);
+  };
+  const enterEdit = (): void => {
+    editing = true;
+    reference.value = draft.value ?? current().referenceText;
+    shown.hidden = true;
+    reference.hidden = false;
+    reference.focus();
+    reference.select();
+  };
+  const exitEdit = (refocus: boolean): void => {
+    if (!editing) return;
+    editing = false;
+    draft.value = reference.value;
+    showText(reference.value);
+    reference.hidden = true;
+    shown.hidden = false;
+    if (refocus) editButton.focus();
+  };
+  editButton.addEventListener("click", enterEdit);
+  reference.addEventListener("input", () => {
+    draft.value = reference.value;
+    actions.setReference(current(), reference.value);
+  });
+  reference.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === "Escape") {
+      e.preventDefault();
+      exitEdit(true);
+    }
+  });
+  reference.addEventListener("blur", () => exitEdit(false));
+  showText(clip.referenceText);
+  const suggestText = h("span", { class: "queue-suggest-text" });
+  const useButton = h("button", { type: "button", class: "button button-small" }, "Use as reference");
+  useButton.addEventListener("click", () => {
+    const text = suggestText.textContent ?? "";
+    actions.useAsReference(current(), text);
+    draft.value = text;
+    reference.value = text;
+    showText(text);
+  });
+  const suggest = h(
+    "div",
+    { class: "queue-suggest", hidden: true },
+    h("span", { class: "queue-suggest-label" }, "Web Speech heard"),
+    suggestText,
+    useButton,
+  );
+  const summary = h("span", { class: "queue-summary" });
   const root = h(
     "li",
     { class: "queue-row", "data-clip": clip.id },
@@ -40,7 +120,7 @@ function createRow(clip: Clip, actions: QueueActions, getClip: (id: string) => C
       ),
       h("span", { class: "clip-duration" }, formatDuration(clip.stats.durationMs)),
     ),
-    chips,
+    h("div", { class: "queue-body" }, shown, reference, suggest, summary),
     h(
       "div",
       { class: "queue-actions" },
@@ -66,7 +146,7 @@ function createRow(clip: Clip, actions: QueueActions, getClip: (id: string) => C
       ),
     ),
   );
-  return { clip, root, play, chips, rows: [] };
+  return { clip, root, play, reference, shown, showText, draft, suggest, suggestText, useButton, summary, heard: "", rows: [] };
 }
 
 /** Compact queue: one slim row per clip, newest first, keyed by clip id. */
@@ -112,28 +192,23 @@ export function createQueueList(store: Store<AppState>, actions: QueueActions): 
       const playing = s.playingClipId === clip.id;
       row.play.textContent = playing ? "Stop" : "Play";
       row.play.setAttribute("aria-label", `${playing ? "Stop" : "Play"} clip ${clip.index}`);
-      const data = rowsForClip(clip, s.runs, byClip.get(clip.id) ?? [], legacyOf(s));
+      const entries = byClip.get(clip.id) ?? [];
+      const data = rowsForClip(clip, s.runs, entries, legacyOf(s));
       if (!sameRows(data, row.rows)) {
         row.rows = data;
-        setChildren(
-          row.chips,
-          data.map((r) => {
-            const st = chipStatus(r);
-            const parts = variantParts(r.variant);
-            return h(
-              "li",
-              { class: `queue-chip status-${st.tone}` },
-              h(
-                "span",
-                { class: "queue-chip-label" },
-                parts.name,
-                parts.backend ? h("span", { class: "variant-tag" }, parts.backend) : null,
-              ),
-              h("span", { class: "queue-chip-state" }, st.text),
-            );
-          }),
-        );
+        row.summary.textContent = statusSummary(data);
       }
+      if (row.draft.value !== null && clip.referenceText === row.draft.value) row.draft.value = null;
+      if (row.reference.hidden) row.showText(row.draft.value ?? clip.referenceText);
+      const heard = latestWebSpeechText(entries);
+      if (heard !== row.heard) {
+        row.heard = heard;
+        row.suggestText.textContent = heard;
+        row.suggest.hidden = heard === "";
+      }
+      const isReference = heard !== "" && (row.draft.value ?? clip.referenceText).trim() === heard;
+      row.useButton.disabled = isReference;
+      row.useButton.textContent = isReference ? "Is reference" : "Use as reference";
       if (list.children[i] !== row.root) list.insertBefore(row.root, list.children[i] ?? null);
     });
     empty.hidden = ordered.length > 0;

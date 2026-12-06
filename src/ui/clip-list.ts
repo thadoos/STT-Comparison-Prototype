@@ -52,7 +52,7 @@ function select<T extends string>(labels: Record<T, string>, value: T): HTMLSele
 }
 
 /** Updates an input from state unless the tester is editing it. */
-function syncValue(el: HTMLInputElement | HTMLSelectElement, value: string): void {
+export function syncValue(el: HTMLInputElement | HTMLSelectElement, value: string): void {
   if (document.activeElement !== el && el.value !== value) el.value = value;
 }
 
