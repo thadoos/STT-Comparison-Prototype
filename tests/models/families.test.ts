@@ -49,7 +49,7 @@ describe("whisper family characterisation: requiredFiles", () => {
 });
 
 describe("whisper family characterisation: approxSizeMb", () => {
-  const expected: Record<LocalModelId, { webgpu: number; wasm: number; f16: number }> = {
+  const expected: Partial<Record<LocalModelId, { webgpu: number; wasm: number; f16: number }>> = {
     "whisper-tiny.en": { webgpu: 120, wasm: 41, f16: 120 },
     "whisper-base.en": { webgpu: 206, wasm: 77, f16: 206 },
     "whisper-small.en": { webgpu: 586, wasm: 249, f16: 586 },
@@ -58,7 +58,7 @@ describe("whisper family characterisation: approxSizeMb", () => {
   };
   for (const id of ALL) {
     it(id, () => {
-      const e = expected[id];
+      const e = expected[id]!;
       expect(approxSizeMb(id, "wasm", true)).toBe(e.wasm);
       expect(approxSizeMb(id, "wasm", false)).toBe(e.wasm);
       expect(approxSizeMb(id, "webgpu", false)).toBe(e.webgpu);
@@ -115,8 +115,7 @@ describe("whisper family", () => {
     expect(whisper.streamer).toBe("whisper");
   });
   it("tags every local catalogue entry with the whisper family, a short label and a size", () => {
-    for (const e of CATALOGUE.filter((x) => x.engine === "local")) {
-      expect(e.family).toBe("whisper");
+    for (const e of CATALOGUE.filter((x) => x.family === "whisper")) {
       expect(e.shortLabel).toBe(e.id.replace(/^whisper-/, ""));
       expect(e.size).toBe(LARGE.includes(e.id as LocalModelId) ? "large" : "small");
     }
@@ -134,7 +133,7 @@ describe("whisper family", () => {
     expect(whisper.requiredFiles({ encoder_model: "fp16", decoder_model_merged: "q4" }, { largeData: true })).not.toContain("onnx/encoder_model.onnx_data");
   });
   it("derives largeData from the catalogue entry, not the model id", () => {
-    expect(CATALOGUE.filter((e) => e.largeData).map((e) => e.id)).toEqual(["whisper-large-v3-turbo"]);
+    expect(CATALOGUE.filter((e) => e.largeData && e.family === "whisper").map((e) => e.id)).toEqual(["whisper-large-v3-turbo"]);
   });
   it("chunks only clips longer than the 30 s window", () => {
     expect(whisper.generateOptions({}, 30000)).toEqual({ return_timestamps: false });
@@ -178,5 +177,37 @@ describe("whisper family partial cache", () => {
       stubCache(files.filter((f) => f !== missing).map(urlFor));
       expect(await cachedState(id, dtype)).toEqual({ cached: false, bytes: 0 });
     }
+  });
+});
+
+describe("distil-whisper family", () => {
+  const distil = getFamily("distil-whisper");
+
+  it("is registered with the whisper streamer and labelled", () => {
+    expect(distil.id).toBe("distil-whisper");
+    expect(distil.label).toBe("Distil-Whisper");
+    expect(distil.streamer).toBe("whisper");
+  });
+  it("lists its two models as local, replay and in the distil family", () => {
+    const ids = CATALOGUE.filter((e) => e.family === "distil-whisper").map((e) => e.id);
+    expect(ids).toEqual(["distil-small.en", "distil-large-v3.5"]);
+    for (const id of ids) {
+      expect(getEntry(id).engine).toBe("local");
+      expect(getEntry(id).mode).toBe("replay");
+    }
+  });
+  it("uses the small rule for small.en and the large rule for large-v3.5", () => {
+    expect(selectDtype("distil-small.en", "webgpu", true)).toEqual({ encoder_model: "fp32", decoder_model_merged: "q4" });
+    expect(selectDtype("distil-small.en", "wasm", false)).toEqual({ encoder_model: "q8", decoder_model_merged: "q8" });
+    expect(selectDtype("distil-large-v3.5", "webgpu", true)).toEqual({ encoder_model: "fp16", decoder_model_merged: "q4" });
+    expect(selectDtype("distil-large-v3.5", "webgpu", false)).toEqual({ encoder_model: "q4", decoder_model_merged: "q4" });
+  });
+  it("forces English transcription for the multilingual-vocabulary large-v3.5 only", () => {
+    expect(getFamily("distil-whisper").generateOptions(getEntry("distil-large-v3.5"), 5000)).toEqual({
+      language: "en",
+      task: "transcribe",
+      return_timestamps: false,
+    });
+    expect(getFamily("distil-whisper").generateOptions(getEntry("distil-small.en"), 5000)).toEqual({ return_timestamps: false });
   });
 });

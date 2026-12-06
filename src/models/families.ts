@@ -1,6 +1,6 @@
 import type { LocalBackend } from "../types";
 
-export type FamilyId = "whisper";
+export type FamilyId = "whisper" | "distil-whisper";
 
 export interface ModelFamily {
   id: FamilyId;
@@ -31,40 +31,46 @@ function suffix(dtype: string): string {
 /** Whisper's native window. Longer clips are chunked so the whole clip is transcribed. */
 const WHISPER_WINDOW_MS = 30000;
 
-const whisper: ModelFamily = {
-  id: "whisper",
-  label: "Whisper",
-  streamer: "whisper",
-  selectDtype(size, backend, hasShaderF16) {
-    if (backend === "wasm") return { encoder_model: "q8", decoder_model_merged: "q8" };
-    if (size === "large") {
-      return { encoder_model: hasShaderF16 ? "fp16" : "q4", decoder_model_merged: "q4" };
-    }
-    return { encoder_model: "fp32", decoder_model_merged: "q4" };
-  },
-  requiredFiles(dtype, opts) {
-    const encoder = dtype.encoder_model ?? "fp32";
-    const decoder = dtype.decoder_model_merged ?? "fp32";
-    const files = [
-      `onnx/encoder_model${suffix(encoder)}.onnx`,
-      `onnx/decoder_model_merged${suffix(decoder)}.onnx`,
-    ];
-    if (opts.largeData && encoder === "fp32") files.push("onnx/encoder_model.onnx_data");
-    files.push("config.json", "generation_config.json", "preprocessor_config.json", "tokenizer.json", "tokenizer_config.json");
-    return files;
-  },
-  generateOptions(entry, durationMs) {
-    const options: Record<string, unknown> = { ...entry.generate };
-    if (durationMs > WHISPER_WINDOW_MS) {
-      options.chunk_length_s = 30;
-      options.stride_length_s = 5;
-    }
-    options.return_timestamps = false;
-    return options;
-  },
-};
+/** Whisper and Distil-Whisper share one architecture, file layout and decoding setup. */
+function whisperLike(id: FamilyId, label: string): ModelFamily {
+  return {
+    id,
+    label,
+    streamer: "whisper",
+    selectDtype(size, backend, hasShaderF16) {
+      if (backend === "wasm") return { encoder_model: "q8", decoder_model_merged: "q8" };
+      if (size === "large") {
+        return { encoder_model: hasShaderF16 ? "fp16" : "q4", decoder_model_merged: "q4" };
+      }
+      return { encoder_model: "fp32", decoder_model_merged: "q4" };
+    },
+    requiredFiles(dtype, opts) {
+      const encoder = dtype.encoder_model ?? "fp32";
+      const decoder = dtype.decoder_model_merged ?? "fp32";
+      const files = [
+        `onnx/encoder_model${suffix(encoder)}.onnx`,
+        `onnx/decoder_model_merged${suffix(decoder)}.onnx`,
+      ];
+      if (opts.largeData && encoder === "fp32") files.push("onnx/encoder_model.onnx_data");
+      files.push("config.json", "generation_config.json", "preprocessor_config.json", "tokenizer.json", "tokenizer_config.json");
+      return files;
+    },
+    generateOptions(entry, durationMs) {
+      const options: Record<string, unknown> = { ...entry.generate };
+      if (durationMs > WHISPER_WINDOW_MS) {
+        options.chunk_length_s = 30;
+        options.stride_length_s = 5;
+      }
+      options.return_timestamps = false;
+      return options;
+    },
+  };
+}
 
-export const FAMILIES: Record<FamilyId, ModelFamily> = { whisper };
+const whisper = whisperLike("whisper", "Whisper");
+const distilWhisper = whisperLike("distil-whisper", "Distil-Whisper");
+
+export const FAMILIES: Record<FamilyId, ModelFamily> = { whisper, "distil-whisper": distilWhisper };
 
 export function getFamily(id: FamilyId): ModelFamily {
   const family = FAMILIES[id];
