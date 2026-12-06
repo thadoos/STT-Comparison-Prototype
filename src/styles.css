@@ -522,7 +522,7 @@ h2:focus-visible {
 
 @media (min-width: 960px) {
   .queue-page {
-    grid-template-columns: 340px minmax(0, 1fr);
+    grid-template-columns: 460px minmax(0, 1fr);
     column-gap: 32px;
     align-items: start;
   }
@@ -545,20 +545,123 @@ h2:focus-visible {
   font-weight: 500;
 }
 
-.model-toggles {
+.model-browser {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  min-height: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface-sunk);
+  overflow: hidden;
+}
+
+.mb-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-right: 1px solid var(--hairline);
+}
+
+.mb-tab {
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.mb-tab:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+
+.mb-tab[aria-selected="true"] {
+  border-color: var(--hairline);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.mb-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.mb-tab-label {
+  min-width: 0;
+  line-height: 1.2;
+  overflow-wrap: break-word;
+}
+
+.mb-badge {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+}
+
+.mb-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  max-height: 420px;
+  padding: 10px 12px 12px;
+  overflow-y: auto;
+  background: var(--surface);
+}
+
+.mb-model-name {
+  margin: 0 0 6px;
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.mb-variants {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.model-toggle {
+.mb-variant {
   display: grid;
-  grid-template-columns: 16px auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 6px 10px;
+}
+
+.mb-pick {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
   width: 100%;
   min-height: var(--control-height);
-  padding: 0 14px;
+  padding: 6px 12px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-control);
   background: var(--surface);
@@ -572,11 +675,15 @@ h2:focus-visible {
     color 140ms ease;
 }
 
-.model-toggle:hover:not(:disabled) {
+.mb-variant:not(:has(.mb-actions)):not(:has(.button-small)) .mb-pick {
+  grid-column: 1 / -1;
+}
+
+.mb-pick:hover:not(:disabled) {
   border-color: var(--control-border);
 }
 
-.model-toggle-check {
+.mb-check {
   position: relative;
   width: 16px;
   height: 16px;
@@ -584,40 +691,51 @@ h2:focus-visible {
   border-radius: 50%;
 }
 
-.model-toggle-name {
-  font-size: var(--fs-14);
-  font-weight: 600;
+.mb-variant-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
   font-variant-numeric: tabular-nums;
 }
 
-.model-toggle-note {
-  justify-self: end;
+.mb-variant-name {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.mb-variant-status {
   color: var(--muted);
   font-size: var(--fs-12);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
-.model-toggle[aria-pressed="true"] {
+.mb-variant-text progress {
+  width: 100%;
+  height: 6px;
+  margin-top: 4px;
+  accent-color: var(--primary);
+}
+
+.mb-pick[aria-pressed="true"] {
   border-color: var(--primary);
   background: var(--primary);
   color: var(--on-primary);
 }
 
-.model-toggle[aria-pressed="true"]:hover {
+.mb-pick[aria-pressed="true"]:hover {
   background: var(--primary-hover);
 }
 
-.model-toggle[aria-pressed="true"] .model-toggle-note {
+.mb-pick[aria-pressed="true"] .mb-variant-status {
   color: color-mix(in srgb, var(--on-primary) 78%, var(--primary));
 }
 
-.model-toggle[aria-pressed="true"] .model-toggle-check {
+.mb-pick[aria-pressed="true"] .mb-check {
   border-color: var(--on-primary);
   background: var(--on-primary);
 }
 
-.model-toggle[aria-pressed="true"] .model-toggle-check::after {
+.mb-pick[aria-pressed="true"] .mb-check::after {
   content: "";
   position: absolute;
   left: 4.5px;
@@ -629,15 +747,44 @@ h2:focus-visible {
   transform: rotate(45deg);
 }
 
-.model-toggle:disabled {
+/* Not selectable: dashed, quiet, and the status line says why. */
+.mb-pick:disabled {
   cursor: not-allowed;
   border-style: dashed;
   background: transparent;
   color: var(--muted);
 }
 
-.model-toggle:disabled .model-toggle-check {
+.mb-pick:disabled .mb-check {
   border-color: var(--hairline);
+  border-style: dashed;
+}
+
+.mb-variant.is-dim .mb-variant-name {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.mb-variant-busy .mb-variant-status {
+  color: var(--ok-text);
+}
+
+/* Manage rows have no toggle: a plain bordered row with the actions at its end. */
+.mb-variant:has(> .mb-variant-text) {
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+}
+
+.mb-variant.is-dim:has(> .mb-variant-text) {
+  border-style: dashed;
+}
+
+.mb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 /* ---------- Microphone ---------- */
@@ -1849,109 +1996,12 @@ dialog.confirm .button-danger:hover:not(:disabled) {
 }
 
 /* Models panel */
-.model-list {
-  margin: 14px 0 0;
-  padding: 0;
-  list-style: none;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-card);
+.panel-body .model-browser {
+  margin: 14px 0;
 }
 
-.model-family {
-  border-bottom: 1px solid var(--hairline);
-}
-
-.model-family:last-child {
-  border-bottom: none;
-}
-
-.model-family-name {
-  margin: 0;
-  padding: 12px 10px 0 18px;
-  font-size: var(--fs-13);
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.model-family-note {
-  margin: 2px 10px 0 18px;
-  font-size: var(--fs-13);
-}
-
-.model-family-models {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.model-item {
-  padding: 12px 10px 10px 18px;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.model-item:last-child {
-  border-bottom: none;
-}
-
-.model-item .model-name {
-  margin: 0 0 6px;
-  font-size: var(--fs-14);
-}
-
-.model-variants {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.model-variant {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 6px 16px;
-  padding: 6px 0 6px 12px;
-  border-left: 2px solid var(--hairline);
-}
-
-.model-variant + .model-variant {
-  margin-top: 6px;
-}
-
-.model-variant.is-unavailable .model-variant-name {
-  color: var(--muted);
-}
-
-.model-variant-name {
-  font-size: var(--fs-13);
-  font-weight: 600;
-}
-
-.model-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.model-name {
-  font-weight: 600;
-}
-
-.model-info .muted {
-  font-size: var(--fs-13);
-}
-
-.model-info progress {
-  width: 100%;
-  height: 6px;
-  margin-top: 4px;
-  accent-color: var(--primary);
-}
-
-.model-actions {
-  display: flex;
-  gap: 6px;
+.panel-body .mb-panel {
+  max-height: 52vh;
 }
 
 /* Info panel */
@@ -2070,48 +2120,31 @@ tbody th {
     padding: 14px;
   }
 
-  .model-toggles {
-    flex-flow: row wrap;
-    gap: 6px;
+  /* The rail becomes a row of tabs above the list. */
+  .model-browser {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .model-toggle {
-    width: auto;
-    grid-template-columns: 14px auto;
-    grid-template-areas:
-      "check name"
-      "check note";
-    gap: 0 8px;
-    padding: 5px 14px 5px 10px;
-    border-radius: 999px;
+  .mb-rail {
+    flex-direction: row;
+    gap: 4px;
+    padding: 6px;
+    border-right: none;
+    border-bottom: 1px solid var(--hairline);
+    overflow-x: auto;
   }
 
-  .model-toggle-check {
-    grid-area: check;
-    width: 14px;
-    height: 14px;
+  .mb-tab {
+    flex: 1 0 auto;
+    grid-template-columns: 20px auto auto;
+    justify-content: center;
+    gap: 4px;
+    padding: 6px 8px;
+    white-space: nowrap;
   }
 
-  .model-toggle[aria-pressed="true"] .model-toggle-check::after {
-    left: 3.5px;
-    top: 1px;
-    width: 3.5px;
-    height: 7px;
-  }
-
-  .model-toggle-name {
-    grid-area: name;
-    line-height: 1.2;
-  }
-
-  .model-toggle-note {
-    grid-area: note;
-    justify-self: start;
-    line-height: 1.25;
-  }
-
-  .model-toggle-size {
-    display: none;
+  .mb-panel {
+    max-height: none;
   }
 
   /* Compact mic: button left, meter and hint right. */
@@ -2235,8 +2268,12 @@ tbody th {
     grid-column: 1;
   }
 
-  .model-variant {
+  .mb-variant:has(> .mb-variant-text) {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mb-actions {
+    justify-content: flex-start;
   }
 
   .info-list {
@@ -2276,7 +2313,8 @@ tbody th {
 @media (prefers-reduced-motion: reduce) {
   .button,
   .tab,
-  .model-toggle,
+  .mb-tab,
+  .mb-pick,
   .mic,
   .meter-fill,
   .segment span {

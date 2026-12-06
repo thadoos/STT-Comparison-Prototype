@@ -43,7 +43,7 @@ const APP_TITLE = "Speech-to-Text Comparison";
 
 function initialModelStates(): Record<LocalVariantKey, ModelState> {
   const out = {} as Record<LocalVariantKey, ModelState>;
-  for (const k of LOCAL_VARIANT_KEYS) out[k] = { cached: false, bytes: 0, downloading: null };
+  for (const k of LOCAL_VARIANT_KEYS) out[k] = { cached: false, bytes: 0, downloading: null, queued: false };
   return out;
 }
 
@@ -242,9 +242,11 @@ export async function startApp(root: HTMLElement): Promise<void> {
   const panels = {
     models: createModelsPanel(store, {
       download: (id) => void models.download(id),
+      unqueue: (id) => models.unqueue(id),
       remove: (id) => void models.remove(id),
       removeAll: () => void models.removeAll(),
       blockedReason: () => models.blockedReason(),
+      downloadBlockedReason: () => models.downloadBlockedReason(),
     }),
     settings: createSettingsPanel(store, updateSettings),
     info: createInfoPanel(store),
