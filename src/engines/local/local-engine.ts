@@ -2,7 +2,7 @@ import { backendUnavailableReason } from "../../device/backends";
 import { detectBackend, wasmThreads, type DetectedBackend } from "../../device/device-info";
 import { CLIP_TOO_LONG, type LogEntry } from "../../log/schema";
 import { getEntry, selectDtype } from "../../models/catalogue";
-import { getFamily } from "../../models/families";
+import { getFamily, type ModelFamily } from "../../models/families";
 import { variantKey, type LocalVariant } from "../../models/variant";
 import type { ModelId, LocalVariantKey } from "../../types";
 import type { SttEngine, SttEvent } from "../types";
@@ -61,6 +61,8 @@ export class LocalEngine implements SttEngine {
   threads: number | null = null;
 
   private worker: Worker | null = null;
+  /** Which worker `request()` spawns when none is running; set by `load()` from the model family. */
+  private runtime: ModelFamily["runtime"] = "transformers";
   private nextReqId = 1;
   private pending: Pending | null = null;
   private busy = false;
@@ -107,6 +109,7 @@ export class LocalEngine implements SttEngine {
       // WASM memory never shrinks: every load runs in a fresh worker (spawned lazily by request()).
       this.terminateWorker();
       this.clearModel();
+      this.runtime = getFamily(entry.family).runtime;
       const { loadMs } = await this.request<{ loadMs: number }>(
         {
           type: "load",
@@ -234,7 +237,10 @@ export class LocalEngine implements SttEngine {
   }
 
   private spawn(): Worker {
-    const worker = new Worker(new URL("./local.worker.ts", import.meta.url), { type: "module" });
+    const worker =
+      this.runtime === "parakeet"
+        ? new Worker(new URL("../parakeet/parakeet.worker.ts", import.meta.url), { type: "module" })
+        : new Worker(new URL("./local.worker.ts", import.meta.url), { type: "module" });
     worker.onmessage = (e: MessageEvent<WorkerToMain>) => {
       if (this.pending && e.data.reqId === this.pending.reqId) this.pending.onMessage(e.data);
     };

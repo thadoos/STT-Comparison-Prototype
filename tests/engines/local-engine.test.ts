@@ -14,7 +14,7 @@ class FakeWorker {
   onmessageerror: ((e: Event) => void) | null = null;
   posted: unknown[] = [];
   terminated = false;
-  constructor() {
+  constructor(readonly url: URL | string = "") {
     FakeWorker.instances.push(this);
   }
   postMessage(msg: unknown): void {
@@ -265,5 +265,47 @@ describe("LocalEngine variants", () => {
     expect(FakeWorker.instances[0]?.terminated).toBe(true);
     expect(engine.loadedModel).toBeNull();
     expect(engine.loadedVariant).toBeNull();
+  });
+});
+
+describe("LocalEngine worker routing", () => {
+  const PARAKEET_WASM: LocalVariant = { model: "parakeet-tdt-0.6b-v3", backend: "wasm" };
+  const urlOf = (i: number): string => String(FakeWorker.instances[i]?.url);
+
+  it("runs a Parakeet model in the Parakeet worker", async () => {
+    stubNoGpu();
+    const engine = new LocalEngine();
+    await loadOn(engine, PARAKEET_WASM);
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(urlOf(0)).toContain("parakeet.worker");
+    expect(loadPosts()[0]).toMatchObject({ family: "parakeet", dtype: { encoder_model: "int8", decoder_model_merged: "int8" } });
+  });
+
+  it("runs the other families in the transformers.js worker", async () => {
+    stubNoGpu();
+    const engine = new LocalEngine();
+    await loadOn(engine, TINY_WASM);
+    expect(urlOf(0)).toContain("local.worker");
+  });
+
+  it("terminates the worker and starts the other runtime's worker when the family changes", async () => {
+    stubNoGpu();
+    const engine = new LocalEngine();
+    await loadOn(engine, TINY_WASM);
+    await loadOn(engine, PARAKEET_WASM);
+    expect(FakeWorker.instances[0]?.terminated).toBe(true);
+    expect(urlOf(1)).toContain("parakeet.worker");
+    await loadOn(engine, TINY_WASM);
+    expect(FakeWorker.instances[1]?.terminated).toBe(true);
+    expect(urlOf(2)).toContain("local.worker");
+  });
+
+  it("rejects a Parakeet clip over 30 s without sending it to the worker", async () => {
+    stubNoGpu();
+    const engine = new LocalEngine();
+    await loadOn(engine, PARAKEET_WASM);
+    const err = await engine.transcribe(new Float32Array(16000), { durationMs: 30001, timeoutMs: 1000 }).catch((e: unknown) => e);
+    expect((err as EngineError).message.startsWith(CLIP_TOO_LONG)).toBe(true);
+    expect(FakeWorker.instances.flatMap((w) => w.posted as Posted[]).filter((m) => m.type === "transcribe")).toHaveLength(0);
   });
 });
