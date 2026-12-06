@@ -1,6 +1,50 @@
 # Speech-to-Text Comparison Prototype
 
-A static web app for comparing speech-to-text engines on the same recordings. It records short clips in the browser, runs them live through the Web Speech API and replays them through local models (Whisper, Distil-Whisper and Moonshine) running on WebGPU or WebAssembly, then logs timings, transcripts and device details for export and analysis. All processing happens on the device; there is no backend.
+A static web app for comparing speech-to-text (STT) engines on real devices with real speech. It records short clips in the browser, runs them through several engines, and logs transcripts, accuracy, timings and device details for export and analysis. All processing happens on the device; there is no backend.
+
+## Goals
+
+- Find out which models can run at all on which devices (desktop, phone, WebGPU or WebAssembly only), and where they run out of memory, time out or are unsupported.
+- Measure how accurate each model is (word error rate) on the same recordings, and how that changes with speaking condition (normal, simulated speech difficulty, noisy).
+- Measure speed: processing time, time to first text, real-time factor and model load time, cold and cached.
+- Compare the same model on WebGPU and on WebAssembly.
+- Compare local models against the browser's Web Speech API, in real time as well as on recorded clips.
+- Keep comparisons fair and repeatable: same clips, same normalisation, one model at a time, with every run logged.
+- Support offline use, so models run without a network connection once downloaded.
+
+## Features
+
+- **Record:** record clips, or read from a shuffled list of sentences that becomes the reference text. Edit the reference text at any time and accuracy recomputes. Tag clips by condition and type, then run every selected model on each clip.
+- **Compare:** a matrix with one column per model on each backend, with mean, median and worst values, filterable by model and tag.
+- **Live:** continuous transcription from the microphone with one model at a time, with latency and real-time-factor stats.
+- **Models:** browse, download and delete models per backend, and see how much storage is used.
+- **Settings and Info:** microphone constraints, timeouts, and device and backend details.
+- **Export:** JSON, CSV, WAV, or a ZIP of all three, behind a consent notice.
+
+Record and Live share the same model selector. Record selects several models to run on each clip; Live selects one.
+
+## Engines and models
+
+- **Local models**, run with [Transformers.js](https://github.com/huggingface/transformers.js) in a web worker:
+  - Whisper: tiny.en, base.en, small.en, medium.en, large-v3-turbo
+  - Distil-Whisper: small.en, large-v3.5
+  - Moonshine: tiny, base (clips over 30 seconds are rejected)
+- **Backends:** WebGPU and WebAssembly. A model on one backend is a separate variant with its own files, downloaded and deleted separately. WebGPU never falls back to WebAssembly, and WebGPU downloads are offered only when WebGPU is detected.
+- **Web Speech API:** live only, so it cannot replay saved clips. Whether it ran in the cloud or on the device is logged where the browser reports it.
+
+Model files are downloaded from Hugging Face on demand, and only from the Models panel.
+
+## How comparison works
+
+- A shared, versioned normaliser (lowercase, no punctuation, digits to words) feeds word error rate (WER), WER with punctuation, character error rate and exact match.
+- Timings are processing time, time to first text, real-time factor (processing time divided by audio duration) and model load time.
+- To keep runs fair, models run one at a time in a shuffled order per batch, each load is followed by a discarded silent warm-up, and runs that overlap a recording are flagged.
+- Failures are classified as crash, out of memory, timeout, unsupported or other, so "cannot run on this device" is data too.
+- Each run is logged with the device, capture settings and library versions.
+
+## Privacy
+
+Audio never leaves the device. Clips are stored as 16 kHz mono WAV in IndexedDB, settings in localStorage and models in the browser cache. The only network traffic is loading the app, downloading model files from Hugging Face, and Web Speech where the browser processes speech in the cloud. Data leaves the device only when you export it.
 
 ## Requirements
 
@@ -16,6 +60,17 @@ npm test         # unit tests
 npm run build    # type check and production build into dist/
 npm run preview  # serve the production build locally
 ```
+
+## Project layout
+
+- `src/audio`, `src/live`: recording, resampling and live transcription
+- `src/engines`: local-model and Web Speech engines
+- `src/models`, `src/device`: model catalogue, variants, and backend detection
+- `src/queue`, `src/metrics`, `src/log`: running clips, accuracy and timing metrics, and the run log and export
+- `src/store`, `src/state`: IndexedDB storage, settings and app state
+- `src/ui`, `src/script`: pages, panels and the reference sentences
+- `scripts/`: Vite plugins (service worker, development samples)
+- `docs/`: requirements and design notes
 
 ## Deployment (Vercel)
 
@@ -66,6 +121,8 @@ Do not collect real test data on the development origin (`localhost`). Its clips
 ## Known limitations
 
 - Safari below 26 has no WebGPU and is unsupported.
+- Medium and large models are likely to fail on phones, and are most likely to need desktop WebGPU.
 - Sharing the iOS microphone between the recorder and Web Speech is untested.
 - Testing on real devices is pending.
 - The ONNX Runtime WebAssembly files are self-hosted and are not fetched from a CDN.
+- Cloud STT services (for example Deepgram or AssemblyAI) and other local models are not implemented.
