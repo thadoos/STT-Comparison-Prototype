@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EngineError, LOAD_TIMEOUT_MS, WhisperEngine } from "../../src/engines/whisper/whisper-engine";
+import { OOM_PATTERN } from "../../src/engines/whisper/protocol";
+import type { WhisperVariant } from "../../src/models/variant";
+
+const TINY_WASM: WhisperVariant = { model: "whisper-tiny.en", backend: "wasm" };
+const TINY_GPU: WhisperVariant = { model: "whisper-tiny.en", backend: "webgpu" };
 
 class FakeWorker {
   static instances: FakeWorker[] = [];
@@ -38,7 +43,7 @@ afterEach(() => {
 describe("WhisperEngine load timeout", () => {
   it("rejects with a timeout and resets the worker when a load never finishes", async () => {
     const engine = new WhisperEngine();
-    const result = engine.load("whisper-tiny.en").catch((err: unknown) => err);
+    const result = engine.load(TINY_WASM).catch((err: unknown) => err);
     await flush();
     expect(FakeWorker.instances[0]?.posted).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS - 1);
@@ -54,7 +59,7 @@ describe("WhisperEngine load timeout", () => {
 
   it("a load that finishes in time clears the timer", async () => {
     const engine = new WhisperEngine();
-    const result = engine.load("whisper-tiny.en");
+    const result = engine.load(TINY_WASM);
     await flush();
     expect(FakeWorker.instances[0]?.posted).toHaveLength(1);
     const worker = FakeWorker.instances[0];
@@ -79,46 +84,47 @@ function stubNoGpu(): void {
 
 type Posted = { type: string; reqId: number; device?: string; dtype?: Record<string, string> };
 
-function worker0(): FakeWorker {
-  const w = FakeWorker.instances[0];
+function latestWorker(): FakeWorker {
+  const w = FakeWorker.instances[FakeWorker.instances.length - 1];
   if (!w) throw new Error("No worker");
   return w;
 }
 
-/** Answers the engine's latest request to the fake worker. */
+/** Answers the engine's latest request to the newest fake worker. */
 function reply(msg: Record<string, unknown>): void {
-  const w = worker0();
+  const w = latestWorker();
   const { reqId } = w.posted[w.posted.length - 1] as Posted;
   w.onmessage?.({ data: { ...msg, reqId } } as MessageEvent);
 }
 
-async function loadOn(engine: WhisperEngine, id: "whisper-tiny.en" | "whisper-base.en"): Promise<{ loadMs: number }> {
-  const p = engine.load(id);
+async function loadOn(engine: WhisperEngine, variant: WhisperVariant): Promise<{ loadMs: number }> {
+  const p = engine.load(variant);
   await flush();
   reply({ type: "loaded", loadMs: 7 });
   return p;
 }
 
-const loadPosts = (): Posted[] => (worker0().posted as Posted[]).filter((m) => m.type === "load");
+const loadPosts = (): Posted[] =>
+  FakeWorker.instances.flatMap((w) => w.posted as Posted[]).filter((m) => m.type === "load");
 
-describe("WhisperEngine backend preference", () => {
-  it("auto uses the detected backend; the same model and backend is not reloaded", async () => {
+describe("WhisperEngine variants", () => {
+  it("loads on the backend the variant names; the same variant is not reloaded", async () => {
     stubGpu();
     const engine = new WhisperEngine();
-    await expect(loadOn(engine, "whisper-tiny.en")).resolves.toEqual({ loadMs: 7 });
+    await expect(loadOn(engine, TINY_GPU)).resolves.toEqual({ loadMs: 7 });
     expect(engine.backend).toBe("webgpu");
+    expect(engine.loadedVariant).toBe("whisper-tiny.en@webgpu");
     expect(loadPosts()).toHaveLength(1);
     expect(loadPosts()[0]?.device).toBe("webgpu");
-    await expect(engine.load("whisper-tiny.en")).resolves.toEqual({ loadMs: 0 });
+    await expect(engine.load(TINY_GPU)).resolves.toEqual({ loadMs: 0 });
     expect(loadPosts()).toHaveLength(1);
   });
 
-  it("changing the preference reloads the same model on the other backend with its dtype", async () => {
+  it("the same model on the other backend is a different variant and is reloaded with its dtype", async () => {
     stubGpu();
     const engine = new WhisperEngine();
-    await loadOn(engine, "whisper-tiny.en");
-    engine.setBackendPreference("wasm");
-    const p = engine.load("whisper-tiny.en");
+    await loadOn(engine, TINY_GPU);
+    const p = engine.load(TINY_WASM);
     await flush();
     const loads = loadPosts();
     expect(loads).toHaveLength(2);
@@ -128,39 +134,103 @@ describe("WhisperEngine backend preference", () => {
     reply({ type: "loaded", loadMs: 9 });
     await expect(p).resolves.toEqual({ loadMs: 9 });
     expect(engine.backend).toBe("wasm");
+    expect(engine.loadedVariant).toBe("whisper-tiny.en@wasm");
+    expect(FakeWorker.instances).toHaveLength(2);
+    expect(FakeWorker.instances[0]?.terminated).toBe(true);
+    expect(FakeWorker.instances[1]?.terminated).toBe(false);
+  });
+
+  it("a load error of kind other terminates the worker and the next load spawns a new one", async () => {
+    stubNoGpu();
+    const engine = new WhisperEngine();
+    const p = engine.load(TINY_WASM).catch((e: unknown) => e);
+    await flush();
+    reply({ type: "error", kind: "other", message: "boom" });
+    const err = await p;
+    expect(err).toBeInstanceOf(EngineError);
+    expect((err as EngineError).kind).toBe("other");
+    expect((err as EngineError).message).toBe("boom");
+    expect(FakeWorker.instances[0]?.terminated).toBe(true);
+    expect(engine.loadedModel).toBeNull();
+    expect(engine.loadedVariant).toBeNull();
+    await loadOn(engine, TINY_WASM);
+    expect(FakeWorker.instances).toHaveLength(2);
+    expect(FakeWorker.instances[1]?.terminated).toBe(false);
     expect(engine.loadedModel).toBe("whisper-tiny.en");
   });
 
-  it("forced WASM on a WebGPU machine loads on wasm", async () => {
-    stubGpu();
-    const engine = new WhisperEngine({ backendPreference: "wasm" });
-    await loadOn(engine, "whisper-base.en");
-    expect(engine.backend).toBe("wasm");
-    expect(engine.backendPreference).toBe("wasm");
+  it("a std::bad_alloc error is reported as oom", async () => {
+    stubNoGpu();
+    const engine = new WhisperEngine();
+    const p = engine.load(TINY_WASM).catch((e: unknown) => e);
+    await flush();
+    const w = latestWorker();
+    vi.stubGlobal(
+      "ErrorEvent",
+      class extends Event {
+        message = "std::bad_alloc";
+      },
+    );
+    w.onerror?.(new (globalThis as unknown as { ErrorEvent: new (t: string) => Event }).ErrorEvent("error"));
+    const err = await p;
+    expect(err).toBeInstanceOf(EngineError);
+    expect((err as EngineError).kind).toBe("oom");
+    expect(w.terminated).toBe(true);
+    expect(OOM_PATTERN.test("std::bad_alloc")).toBe(true);
+    expect(OOM_PATTERN.test("memory access out of bounds")).toBe(true);
   });
 
-  it("forced WebGPU without WebGPU rejects as unsupported and posts nothing", async () => {
+  it("a failed load leaves no model or variant loaded", async () => {
     stubNoGpu();
-    const engine = new WhisperEngine({ backendPreference: "webgpu" });
-    const err = await engine.load("whisper-tiny.en").catch((e: unknown) => e);
+    const engine = new WhisperEngine();
+    await loadOn(engine, TINY_WASM);
+    expect(engine.loadedVariant).toBe("whisper-tiny.en@wasm");
+    const p = engine.load({ model: "whisper-base.en", backend: "wasm" }).catch((e: unknown) => e);
+    await flush();
+    reply({ type: "error", kind: "other", message: "fail" });
+    await p;
+    expect(engine.loadedModel).toBeNull();
+    expect(engine.loadedVariant).toBeNull();
+  });
+
+  it("unload terminates the worker and clears the model", async () => {
+    stubNoGpu();
+    const engine = new WhisperEngine();
+    await loadOn(engine, TINY_WASM);
+    await engine.unload();
+    expect(FakeWorker.instances[0]?.terminated).toBe(true);
+    expect(engine.loadedModel).toBeNull();
+    expect(FakeWorker.instances[0]?.posted).toHaveLength(1);
+  });
+
+  it("a WASM variant on a WebGPU machine loads on wasm", async () => {
+    stubGpu();
+    const engine = new WhisperEngine();
+    await loadOn(engine, { model: "whisper-base.en", backend: "wasm" });
+    expect(engine.backend).toBe("wasm");
+  });
+
+  it("a WebGPU variant without WebGPU rejects as unsupported and posts nothing", async () => {
+    stubNoGpu();
+    const engine = new WhisperEngine();
+    const err = await engine.load(TINY_GPU).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(EngineError);
     expect((err as EngineError).kind).toBe("unsupported");
-    expect((err as EngineError).message).toMatch(/^WebGPU is not available in this browser or on this device: /);
+    expect((err as EngineError).message).toMatch(/^WebGPU is not available: /);
     expect(FakeWorker.instances).toHaveLength(0);
     expect(engine.loadedModel).toBeNull();
   });
 
-  it("a forced WebGPU that is unavailable leaves no model loaded on the old backend", async () => {
+  it("an unavailable WebGPU variant leaves no model loaded on the old backend", async () => {
     stubNoGpu();
     const engine = new WhisperEngine();
-    await loadOn(engine, "whisper-tiny.en");
+    await loadOn(engine, TINY_WASM);
     expect(engine.backend).toBe("wasm");
-    engine.setBackendPreference("webgpu");
-    const p = engine.load("whisper-tiny.en").catch((e: unknown) => e);
+    const p = engine.load(TINY_GPU).catch((e: unknown) => e);
     await flush();
-    reply({ type: "disposed" });
     expect(((await p) as EngineError).kind).toBe("unsupported");
+    expect(FakeWorker.instances[0]?.terminated).toBe(true);
     expect(engine.loadedModel).toBeNull();
-    expect(engine.backend).toBeNull();
+    expect(engine.loadedVariant).toBeNull();
   });
 });

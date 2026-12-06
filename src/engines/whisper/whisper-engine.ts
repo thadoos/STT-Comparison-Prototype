@@ -1,8 +1,9 @@
+import { backendUnavailableReason } from "../../device/backends";
 import { detectBackend, wasmThreads, type DetectedBackend } from "../../device/device-info";
-import { resolveBackend } from "../../device/resolve-backend";
 import type { LogEntry } from "../../log/schema";
 import { getEntry, selectDtype } from "../../models/catalogue";
-import type { BackendPreference, ModelId } from "../../types";
+import { variantKey, type WhisperVariant } from "../../models/variant";
+import type { ModelId, WhisperVariantKey } from "../../types";
 import type { SttEngine, SttEvent } from "../types";
 import { whisperGenerateOptions } from "./options";
 import { OOM_PATTERN, type MainToWorker, type WhisperDevice, type WorkerToMain } from "./protocol";
@@ -19,13 +20,8 @@ export class EngineError extends Error {
 }
 
 export interface WhisperInitOptions {
-  modelId: ModelId;
+  variant: WhisperVariant;
   onProgress?: (loaded: number, total: number) => void;
-}
-
-export interface WhisperEngineOptions {
-  /** Defaults to "auto". Can be changed later with `setBackendPreference`. */
-  backendPreference?: BackendPreference;
 }
 
 export interface TranscribeOptions {
@@ -69,55 +65,47 @@ export class WhisperEngine implements SttEngine {
   private pending: Pending | null = null;
   private busy = false;
   private detected: DetectedBackend | null = null;
-  private preference: BackendPreference;
   private readonly listeners = new Map<EventType, Set<Listener>>();
 
-  constructor(opts: WhisperEngineOptions = {}) {
-    this.preference = opts.backendPreference ?? "auto";
-  }
-
-  get backendPreference(): BackendPreference {
-    return this.preference;
-  }
-
-  /**
-   * Applies from the next `load`. A model loaded on another backend stays loaded until then:
-   * the caller unloads it if it must not be used meanwhile.
-   */
-  setBackendPreference(pref: BackendPreference): void {
-    this.preference = pref;
+  /** The loaded run target (model and backend), or null. */
+  get loadedVariant(): WhisperVariantKey | null {
+    return this.loadedModel !== null && this.loadedModel !== "web-speech" && this.backend !== null
+      ? variantKey(this.loadedModel, this.backend)
+      : null;
   }
 
   async init(opts?: WhisperInitOptions): Promise<void> {
-    if (!opts?.modelId) throw new Error("WhisperEngine.init requires a modelId");
-    await this.load(opts.modelId, opts.onProgress);
+    if (!opts?.variant) throw new Error("WhisperEngine.init requires a variant");
+    await this.load(opts.variant, opts.onProgress);
   }
 
   /**
-   * Loads `id`, disposing any other loaded model first. `loadMs` is measured inside the worker
-   * (pipeline creation: download or cache read plus session creation) and excludes worker boot.
-   * Resolves `{ loadMs: 0 }` when `id` is already loaded on the backend the preference now
-   * selects; the same model on another backend is loaded again. A forced WebGPU that is not
-   * available rejects with an "unsupported" EngineError and leaves no model loaded.
+   * Loads the variant (a model on the backend it names), disposing any other loaded model first.
+   * `loadMs` is measured inside the worker (pipeline creation: download or cache read plus session
+   * creation) and excludes worker boot. Resolves `{ loadMs: 0 }` when that variant is already
+   * loaded; the same model on the other backend is a different variant and is loaded again.
+   * WebGPU never falls back to WASM: when it is unavailable this rejects with an "unsupported"
+   * EngineError and leaves no model loaded.
    */
-  async load(id: ModelId, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }> {
+  async load(variant: WhisperVariant, onProgress?: (loaded: number, total: number) => void): Promise<{ loadMs: number }> {
     return this.exclusive(async () => {
+      const { model: id, backend: device } = variant;
       const entry = getEntry(id);
       if (entry.engine !== "whisper-local" || !entry.repo || !entry.revision) {
         throw new Error(`Not a local Whisper model: ${id}`);
       }
       this.detected ??= await detectBackend();
-      const resolved = resolveBackend(this.detected, this.preference);
-      if (!resolved.ok) {
+      const unavailable = backendUnavailableReason(this.detected, device);
+      if (unavailable !== null) {
         await this.disposeModel();
-        throw new EngineError("unsupported", resolved.message);
+        throw new EngineError("unsupported", unavailable);
       }
-      const device = resolved.backend;
       if (this.loadedModel === id && this.backend === device) return { loadMs: 0 };
       const dtype = selectDtype(id, device, this.detected.hasShaderF16);
       const threads = device === "wasm" ? wasmThreads() : null;
       const files = new Map<string, { loaded: number; total: number }>();
-      // The worker disposes any loaded pipeline before loading the new one.
+      // WASM memory never shrinks: every load runs in a fresh worker (spawned lazily by request()).
+      this.terminateWorker();
       this.clearModel();
       const { loadMs } = await this.request<{ loadMs: number }>(
         {
@@ -197,13 +185,8 @@ export class WhisperEngine implements SttEngine {
   }
 
   private async disposeModel(): Promise<void> {
-    if (!this.worker) {
-      this.clearModel();
-      return;
-    }
-    await this.request<void>({ type: "dispose", reqId: this.nextReqId++ }, (msg, resolve) => {
-      if (msg.type === "disposed") resolve();
-    });
+    // Terminating the worker is the only way to release WASM linear memory.
+    this.terminateWorker();
     this.clearModel();
   }
 
@@ -264,10 +247,14 @@ export class WhisperEngine implements SttEngine {
    * cannot cause a respawn loop.
    */
   private resetWorker(err: EngineError): void {
-    this.worker?.terminate();
-    this.worker = null;
+    this.terminateWorker();
     this.clearModel();
     this.failPending(err);
+  }
+
+  private terminateWorker(): void {
+    this.worker?.terminate();
+    this.worker = null;
   }
 
   private clearModel(): void {
@@ -305,8 +292,9 @@ export class WhisperEngine implements SttEngine {
           if (m.type === "error") {
             settle();
             const err = new EngineError(m.kind, m.message);
-            // Device loss or allocation failure can leave the runtime unusable.
-            if (m.kind === "oom") this.resetWorker(err);
+            // Device loss or allocation failure can leave the runtime unusable, and a failed load
+            // may have left grown WASM memory behind: drop the worker so the next load starts fresh.
+            if (m.kind === "oom" || msg.type === "load") this.resetWorker(err);
             reject(err);
             return;
           }

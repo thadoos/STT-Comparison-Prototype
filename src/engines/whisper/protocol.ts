@@ -1,7 +1,7 @@
 import type { ModelId } from "../../types";
 
 /** Messages identifying out-of-memory, allocation failure or WebGPU device loss. */
-export const OOM_PATTERN = /out of memory|OOM|allocation|Failed to allocate|device (was )?lost/i;
+export const OOM_PATTERN = /out of memory|OOM|allocation|Failed to allocate|device (was )?lost|bad_alloc|memory access out of bounds/i;
 
 export type WhisperDevice = "webgpu" | "wasm";
 
