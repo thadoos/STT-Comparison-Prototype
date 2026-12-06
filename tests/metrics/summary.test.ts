@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { summarise } from "../../src/metrics/summary";
 import type { LogEntry } from "../../src/log/schema";
-import { DOWNLOAD_DECLINED, NOT_DOWNLOADED } from "../../src/log/schema";
+import { CLIP_TOO_LONG, DOWNLOAD_DECLINED, NOT_DOWNLOADED } from "../../src/log/schema";
 import type { Condition, ModelId } from "../../src/types";
 
 function entry(o: {
@@ -63,6 +63,15 @@ describe("summarise", () => {
       entry({ error: { kind: "other", message: DOWNLOAD_DECLINED } }),
       entry({ model: "whisper-base.en", error: { kind: "other", message: DOWNLOAD_DECLINED } }),
       entry({ model: "whisper-small.en", error: { kind: "other", message: NOT_DOWNLOADED } }),
+    ], "wasm");
+    expect(s).toHaveLength(1);
+    expect(s[0]?.runs).toBe(1);
+    expect(s[0]?.failureRate).toBe(0);
+  });
+  it("excludes clips over a model's length limit from runs and failure rate", () => {
+    const s = summarise([
+      entry({ model: "moonshine-tiny", wer: 0.1, proc: 100 }),
+      entry({ model: "moonshine-tiny", error: { kind: "other", message: `${CLIP_TOO_LONG}: longer than the Moonshine limit of 30 s` } }),
     ], "wasm");
     expect(s).toHaveLength(1);
     expect(s[0]?.runs).toBe(1);

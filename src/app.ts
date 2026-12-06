@@ -4,7 +4,7 @@ import { isWebSpeechSupported } from "./engines/web-speech/web-speech-engine";
 import { LocalEngine } from "./engines/local/local-engine";
 import { syncWithClip } from "./log/entry";
 import type { DeviceInfo, LogEntry } from "./log/schema";
-import { getEntry } from "./models/catalogue";
+import { CATALOGUE } from "./models/catalogue";
 import {
   BACKEND_LABELS,
   cleanSelection,
@@ -456,7 +456,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
   }
   if (recovered && restored) {
     const on = recovered.backend === "n/a" ? "" : ` (${BACKEND_LABELS[recovered.backend]})`;
-    announce(`A ${getEntry(recovered.model).label}${on} run was interrupted when the page closed. It is logged as a crash.`);
+    announce(`A ${CATALOGUE.find((e) => e.id === recovered.model)?.label ?? recovered.model}${on} run was interrupted when the page closed. It is logged as a crash.`);
   } else {
     const n = clips.length;
     announce(restored ? `${n} ${n === 1 ? "clip" : "clips"} restored. Ready to record.` : "Ready to record.");

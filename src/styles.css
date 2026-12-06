@@ -1873,6 +1873,11 @@ dialog.confirm .button-danger:hover:not(:disabled) {
   color: var(--muted);
 }
 
+.model-family-note {
+  margin: 2px 10px 0 18px;
+  font-size: var(--fs-13);
+}
+
 .model-family-models {
   margin: 0;
   padding: 0;

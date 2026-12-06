@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EngineError, LOAD_TIMEOUT_MS, LocalEngine } from "../../src/engines/local/local-engine";
 import { OOM_PATTERN } from "../../src/engines/local/protocol";
+import { CLIP_TOO_LONG } from "../../src/log/schema";
 import type { LocalVariant } from "../../src/models/variant";
 
 const TINY_WASM: LocalVariant = { model: "whisper-tiny.en", backend: "wasm" };
@@ -110,14 +111,15 @@ const loadPosts = (): Posted[] =>
 describe("LocalEngine clip limits", () => {
   const MOON_WASM: LocalVariant = { model: "moonshine-tiny", backend: "wasm" };
 
-  it("rejects a clip longer than the family's limit as unsupported without sending it to the worker", async () => {
+  it("rejects a clip longer than the family's limit as a skipped run without sending it to the worker", async () => {
     stubNoGpu();
     const engine = new LocalEngine();
     await loadOn(engine, MOON_WASM);
     const sent = (): number => (FakeWorker.instances.flatMap((w) => w.posted as Posted[]).filter((m) => m.type === "transcribe")).length;
     const err = await engine.transcribe(new Float32Array(16000), { durationMs: 31000, timeoutMs: 1000 }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(EngineError);
-    expect((err as EngineError).kind).toBe("unsupported");
+    expect((err as EngineError).kind).toBe("other");
+    expect((err as EngineError).message.startsWith(CLIP_TOO_LONG)).toBe(true);
     expect((err as EngineError).message).toMatch(/30 s/);
     expect(sent()).toBe(0);
     expect(engine.loadedVariant).toBe("moonshine-tiny@wasm");

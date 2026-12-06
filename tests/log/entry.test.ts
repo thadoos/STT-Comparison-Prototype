@@ -86,6 +86,11 @@ describe("buildEntry", () => {
     const live = buildEntry(makeInput({ model: "web-speech", engine: "web-speech" }));
     expect(live).not.toHaveProperty("family");
   });
+  it("builds an entry for a model id this build does not know, without a family", () => {
+    const unknown = makeInput({ model: "gone-model" as never });
+    expect(() => buildEntry(unknown)).not.toThrow();
+    expect(buildEntry(unknown)).not.toHaveProperty("family");
+  });
   it("treats the legacy engine value whisper-local as local", () => {
     expect(isLocalEngine({ engine: "local" })).toBe(true);
     expect(isLocalEngine({ engine: "whisper-local" })).toBe(true);

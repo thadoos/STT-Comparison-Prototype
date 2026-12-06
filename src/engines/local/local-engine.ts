@@ -1,6 +1,6 @@
 import { backendUnavailableReason } from "../../device/backends";
 import { detectBackend, wasmThreads, type DetectedBackend } from "../../device/device-info";
-import type { LogEntry } from "../../log/schema";
+import { CLIP_TOO_LONG, type LogEntry } from "../../log/schema";
 import { getEntry, selectDtype } from "../../models/catalogue";
 import { getFamily } from "../../models/families";
 import { variantKey, type LocalVariant } from "../../models/variant";
@@ -156,7 +156,7 @@ export class LocalEngine implements SttEngine {
       if (!entry.family) throw new EngineError("other", `Model has no family: ${model}`);
       const family = getFamily(entry.family);
       if (family.maxClipMs !== undefined && durationMs > family.maxClipMs) {
-        throw new EngineError("unsupported", `Clip is longer than the ${family.label} limit of ${family.maxClipMs / 1000} s`);
+        throw new EngineError("other", `${CLIP_TOO_LONG}: longer than the ${family.label} limit of ${family.maxClipMs / 1000} s`);
       }
       const options = family.generateOptions(entry, durationMs);
       const copy = audio.slice();

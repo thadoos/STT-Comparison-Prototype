@@ -131,6 +131,9 @@ export function createModelsPanel(store: Store<AppState>, actions: ModelsPanelAc
           "li",
           { class: "model-family" },
           h("h3", { class: "model-family-name" }, family.label),
+          family.maxClipMs !== undefined
+            ? h("p", { class: "muted model-family-note" }, `Clips longer than ${family.maxClipMs / 1000} s are skipped for these models.`)
+            : null,
           h(
             "ul",
             { class: "model-family-models", "aria-label": `${family.label} models` },

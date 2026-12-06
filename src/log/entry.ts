@@ -1,5 +1,5 @@
 import { computeAccuracy, isSuspectEmpty, werPunctOf } from "../metrics/accuracy";
-import { getEntry } from "../models/catalogue";
+import { CATALOGUE } from "../models/catalogue";
 import { NORMALISER_VERSION } from "../metrics/normalise";
 import { APP_VERSION, ONNXRUNTIME_VERSION, TRANSFORMERS_VERSION } from "../version";
 import type { Clip, ModelId } from "../types";
@@ -56,6 +56,8 @@ export function buildEntry(input: BuildEntryInput): LogEntry {
     input.mode === "live-only" || input.error !== null || processingMs === null || audio.durationMs <= 0
       ? null
       : processingMs / audio.durationMs;
+  // An id this build does not know (an entry or marker from another build) simply has no family.
+  const family = input.engine === "local" ? CATALOGUE.find((e) => e.id === input.model)?.family : undefined;
   return {
     schemaVersion: 1,
     sessionId: input.sessionId,
@@ -63,7 +65,7 @@ export function buildEntry(input: BuildEntryInput): LogEntry {
     source: "own",
     tags: clip.tags,
     engine: input.engine,
-    ...(input.engine === "local" ? { family: getEntry(input.model).family } : {}),
+    ...(family ? { family } : {}),
     model: input.model,
     backend: input.backend,
     backendDetail: input.backendDetail,

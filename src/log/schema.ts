@@ -77,9 +77,17 @@ export const DOWNLOAD_DECLINED = "Download declined";
 /** Error message of queued runs skipped because their variant's files were not downloaded: not a model failure. */
 export const NOT_DOWNLOADED = "Not downloaded";
 
-/** Runs that never started because the model was not on the device. They stay in the log but are not runs of the model. */
+/** Message prefix of runs skipped because the clip is longer than the model can transcribe: not a model failure. */
+export const CLIP_TOO_LONG = "Clip too long";
+
+/**
+ * Runs that never started because the model was not on the device or cannot take the clip. They
+ * stay in the log but are not runs of the model, so they count neither as failures nor in its figures.
+ */
 export function isSkippedRun(e: Pick<LogEntry, "error">): boolean {
-  return e.error?.kind === "other" && (e.error.message === DOWNLOAD_DECLINED || e.error.message === NOT_DOWNLOADED);
+  if (e.error?.kind !== "other") return false;
+  const { message } = e.error;
+  return message === DOWNLOAD_DECLINED || message === NOT_DOWNLOADED || message.startsWith(CLIP_TOO_LONG);
 }
 
 const CONDITIONS: readonly string[] = ["normal", "simulated-mild", "simulated-moderate", "simulated-severe", "noisy"];
