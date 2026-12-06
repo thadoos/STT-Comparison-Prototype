@@ -101,10 +101,10 @@ An engine registry mapping engine and model IDs to factories was planned but not
 ### 7.3 Local Whisper adapter
 
 - Runs in one dedicated web worker. The main thread never runs inference.
-- Backend check is explicit: request a WebGPU adapter (`navigator.gpu?.requestAdapter()`); if it fails or is absent, use WASM. Log the result and the reason.
-- The settings panel offers "Backend for local models": Auto (the detected backend, default), WebGPU or WASM. A forced WebGPU never falls back to WASM: if WebGPU is unavailable, loading a model fails with an `unsupported` error. WASM and WebGPU use different model files, so cache state and download sizes follow the effective backend. The setting cannot change while recording, while the queue or Live is running, or during a model download or deletion; changing it unloads the loaded model.
+- Backend check is explicit: request a WebGPU adapter (`navigator.gpu?.requestAdapter()`). The result (and the reason when WebGPU is absent) only says which backends the device offers; WASM is always available. The Info panel shows it as "Available backends".
+- There is no global backend setting. A run target is a **variant**: a Whisper model on one backend, keyed `<model>@<backend>` (for example `whisper-tiny.en@wasm`); Web Speech is the single target `web-speech`. Variants are used for selection, scheduling and result grouping. WASM and WebGPU use different model files (different `dtype`), so each variant is downloaded, cached and deleted on its own. Loading a variant runs on the backend it names; WebGPU never falls back to WASM: if it is unavailable, the load fails with an `unsupported` error. The same model on the other backend is a different variant and is loaded again.
 - WASM thread count: log `crossOriginIsolated` and the thread count actually configured.
-- Only one model is loaded at a time. Loading a different model first disposes the current one.
+- Only one variant is loaded at a time. Loading a different variant first disposes the current one.
 - Interim text: use the Transformers.js streamer callback to emit `interim` events as tokens decode. `firstTextMs` is the time to the first decoded token. If streaming proves unreliable, fall back to final text only and set `firstTextMs` equal to `processingMs`.
 - Model load time is measured separately from transcription and marked `cold` (downloaded during this load) or `cached`.
 - Warm-up: each time a model is loaded, run one discarded transcription on 1 s of silence before its first measured run. Log it as an entry with `run.warmup: true`.
@@ -140,24 +140,25 @@ An engine registry mapping engine and model IDs to factories was planned but not
 
 ## 10. Model manager
 
-- One panel lists every catalogue model with its state: not downloaded, downloading (percentage), or cached (size on disk).
-- Each model has **Download** and **Delete**; there is also **Delete all models**.
-- Models are cached by Transformers.js in the Cache API. Delete removes that model's entries from the cache.
+- One panel lists every Whisper model with two separate variant rows, WebGPU and WASM. Each row shows its own state: not downloaded (approximate size for that backend; on WebGPU the medium and turbo size follows shader-f16 support), downloading (percentage), or downloaded (size on disk).
+- Each variant row has its own **Download** (after a confirmation with the size) and **Delete**; there is also **Delete all models**. Where WebGPU is unavailable the WebGPU rows show the reason and cannot be downloaded (an already downloaded one can still be deleted). Web Speech needs no download. Downloads and deletions are unavailable while recording, while the queue or Live runs, and while another download or deletion is in progress.
+- Models are cached by Transformers.js in the Cache API. Deleting a variant removes the files its `dtype` needs, except files the other backend's variant of the same model also needs while that one stays downloaded (shared config and tokenizer files).
 - The panel shows storage used and available (`navigator.storage.estimate()`) and whether storage is persistent. The app calls `navigator.storage.persist()` on first download.
-- If a run needs a model that is not cached, the app asks before downloading. Downloads never happen during a measured run: the queue pauses, downloads, then resumes.
+- Downloads happen only from this panel. The Record and Live pages offer only downloaded variants (on an available backend) plus Web Speech where supported, and point to this panel when no Whisper variant is downloaded. A queued variant whose files were deleted after recording is not downloaded: each of its runs is logged with error `other`, message "Not downloaded", and like the older "Download declined" entries it is not counted as a run of the model.
 - Note shown in the panel: each origin (localhost, tunnel, Netlify) has its own cache.
 
 ## 11. Queue and runs
 
 - Each clip enters the queue when recording stops, with status `queued`, `running`, `done` or `error`.
-- Order is model by model (chosen to minimise reloads). A **batch** takes every clip currently waiting, loads one selected model, runs it on those clips in recorded order, then moves to the next selected model. Only one model is loaded at a time.
-- The model order is shuffled for each batch, so thermal throttling does not always penalise the same model. Each entry logs `run.batchId`, `run.order` (the model's position within the batch) and `run.clipIndex` (the clip's position within the batch).
+- Order is variant by variant (chosen to minimise reloads). A **batch** takes every clip currently waiting, loads one selected variant, runs it on those clips in recorded order, then moves to the next selected variant. Only one variant is loaded at a time.
+- The variant order is shuffled for each batch, so thermal throttling does not always penalise the same one. Each entry logs `run.batchId`, `run.order` (the variant's position within the batch) and `run.clipIndex` (the clip's position within the batch).
 - Clips recorded while a batch runs wait for the next batch.
 - A clip's result rows fill in as each model reaches it; rows not yet run show `queued`.
-- If the first model of a new batch is the one already loaded, it is not reloaded.
+- If the first variant of a new batch is the one already loaded, it is not reloaded (the same model loaded on the other backend does not count).
 - Recording can continue while the queue runs. Runs that overlap a recording are logged with `run.concurrentRecording: true`, so they can be filtered out of timing analysis.
 - Per-clip actions: play, edit reference text, set tags, delete, re-run (local models only).
-- Model selection can change between recordings. It applies to clips recorded after the change. Re-run queues the clip for the next batch with the current selection.
+- Model selection (a set of variants, nothing selected by default) can change between recordings. It applies to clips recorded after the change. Re-run queues the clip for the next batch with the current selection. A selected variant that is deleted drops out of the selection.
+- Stored data from before variants names bare models. On load, a bare id in the saved selection becomes the variant on the backend the device used before (WebGPU if available, else WASM), kept only if downloaded. A bare id in a stored clip becomes the variant its log entries ran on, else that same backend, whatever is downloaded, so earlier queues and results still show. Clips are converted in memory and saved in the new form with their next edit. Older Whisper entries with `backend: "n/a"` (runs that never loaded) are grouped with that same backend.
 
 ## 12. Metrics and accuracy
 
@@ -171,7 +172,7 @@ An engine registry mapping engine and model IDs to factories was planned but not
   - Whisper: `processingMs` runs from posting the clip to the worker until the final text arrives on the main thread. `timings.generateMs` (measured inside the worker) covers inference only. `firstTextMs` is the first streamed token. `tMs = 0` is the post to the worker.
   - Web Speech: `tMs = 0` is recording start. `firstTextMs` is the first interim result. `processingMs` runs from stop until the last final result. `rtf` is `null`.
   - Model load and warm-up are never included in `processingMs`.
-- Summary panel: per model, filterable by condition tag. Median WER and WER with punctuation, median processing time, median RTF, failure rate. Warm-up and concurrent-recording runs are excluded from the summary. Web Speech is reported separately (median first text and median finalisation latency) and excluded from RTF medians.
+- Summary panel: per variant (model and backend, with the backend shown), filterable by condition tag. Median WER and WER with punctuation, median processing time, median RTF, failure rate. Warm-up and concurrent-recording runs are excluded from the summary. Web Speech is reported separately (median first text and median finalisation latency) and excluded from RTF medians.
 
 ## 13. Logging and export
 
@@ -206,7 +207,7 @@ One entry per clip per engine run. The schema from the requirements (`docs/requi
 }
 ```
 
-`backendDetail.backendPreference` is the tester's backend setting for local models (`auto`, `webgpu` or `wasm`) when the run was made; `backend` stays the backend actually used. It is absent for Web Speech and on entries made before it existed (purely additive, `schemaVersion` stays 1), and it is a CSV column right after `backend`. `backendDetail.dtype` maps each model file to its precision (`null` for Web Speech). `backendDetail.threads` is the configured WASM thread count (`null` on WebGPU and for Web Speech). `backendDetail.processing` is `null` for Whisper and `on-device`, `cloud` or `unknown` for Web Speech. Warm-up entries describe the 1 s of silence (`audio.file` is empty) and have an empty `referenceText`, so their accuracy is `null`.
+`backend` is the backend of the run's variant; for Whisper entries it is now always `webgpu` or `wasm`, also for runs that never loaded a model (not downloaded, load failed), whose `backendDetail.dtype` is `null`. Older such entries have `n/a`. `backendDetail.backendPreference` recorded the former global backend setting (`auto`, `webgpu` or `wasm`) on entries made while it existed; new entries leave it out, since each run names its backend through its variant. It stays in the schema as optional and as a CSV column right after `backend` (empty for new entries), so the export shape and `schemaVersion` 1 are unchanged. The in-progress marker also carries the variant key; older markers without it are still recovered from their model and backend. `backendDetail.dtype` maps each model file to its precision (`null` for Web Speech). `backendDetail.threads` is the configured WASM thread count (`null` on WebGPU and for Web Speech). `backendDetail.processing` is `null` for Whisper and `on-device`, `cloud` or `unknown` for Web Speech. Warm-up entries describe the 1 s of silence (`audio.file` is empty) and have an empty `referenceText`, so their accuracy is `null`.
 
 `error` is `null` or one of `crash`, `oom`, `timeout`, `unsupported`, `other`, with a message.
 
@@ -239,8 +240,9 @@ The look follows the voice mode of AI chat apps: calm, uncluttered, large text, 
 +--------------------------------------------------+
 ```
 
-- Each clip shows its result rows: model name and backend, transcript (interim while running), status, processing time, WER and WER with punctuation when reference text exists.
-- Panels: model manager, settings (capture constraints, unload after run, timeout multiplier, Web Speech language), device information, summary.
+- Each clip shows one result row per variant: model name and backend, transcript (interim while running), status, processing time, WER and WER with punctuation when reference text exists.
+- Panels: model manager (per-variant downloads), settings (capture constraints, unload after run, timeout multiplier, Web Speech language; no backend setting), device information (including available backends), summary.
+- The Compare matrix has one column per variant, so the same model on WebGPU and WASM appears as two columns with their own totals.
 - Phone widths: rows stack vertically.
 - Accessibility: WCAG AA contrast, minimum 44 px targets, visible focus, status changes announced via `aria-live`, no time-limited interactions.
 
