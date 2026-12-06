@@ -1,8 +1,9 @@
 import { syncWithClip } from "../log/entry";
 import type { LogEntry } from "../log/schema";
 import { isLocalVariantKey, variantShortLabel } from "../models/variant";
+import { variantsToRun } from "../queue/pending";
 import type { QueueRunner } from "../queue/runner";
-import type { AppState, Store } from "../state/store";
+import { legacyOf, type AppState, type Store } from "../state/store";
 import * as db from "../store/db";
 import type { Clip, ClipTags } from "../types";
 import type { ClipActions } from "./clip-list";
@@ -169,6 +170,28 @@ export function createClipActions(deps: ClipActionDeps): {
       runner.enqueue(clip, models);
       deps.startRunner();
       announce(`Clip ${clip.index} queued for ${models.map(variantShortLabel).join(", ")}.`);
+    },
+    rerunMany(clips, includeFinished) {
+      const s = store.get();
+      const models = s.settings.selectedModels.filter(isLocalVariantKey);
+      if (models.length === 0) {
+        announce("Select at least one local model to run. Web Speech cannot re-run a saved clip.");
+        return;
+      }
+      const legacy = legacyOf(s);
+      let queued = 0;
+      for (const clip of clips) {
+        const variants = variantsToRun(clip.id, models, s.runs, s.entries, legacy, includeFinished);
+        if (variants.length === 0) continue;
+        runner.enqueue(clip, variants);
+        queued++;
+      }
+      if (queued === 0) {
+        announce("Nothing to run: every selected model already has a result on those clips. Tick \"Also re-run finished models\" to run them again.");
+        return;
+      }
+      deps.startRunner();
+      announce(`${queued} ${queued === 1 ? "clip" : "clips"} queued for ${models.map(variantShortLabel).join(", ")}.`);
     },
     async remove(clip) {
       const ok = await confirmDialog(

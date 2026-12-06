@@ -11,6 +11,7 @@ export interface ClipActions {
   copyText(text: string): void;
   setTags(clip: Clip, tags: ClipTags): void;
   rerun(clip: Clip): void;
+  rerunMany(clips: Clip[], includeFinished: boolean): void;
   remove(clip: Clip): void | Promise<void>;
 }
 

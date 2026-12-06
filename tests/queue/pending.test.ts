@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { LogEntry } from "../../src/log/schema";
-import { unprocessedRuns } from "../../src/queue/pending";
+import { unprocessedRuns, variantsToRun } from "../../src/queue/pending";
 import type { RunState } from "../../src/queue/runner";
-import { DEFAULT_TAGS, type Clip, type ModelId, type VariantKey } from "../../src/types";
+import { DEFAULT_TAGS, type Clip, type LocalVariantKey, type ModelId, type VariantKey } from "../../src/types";
 
 function makeClip(id: string, models: VariantKey[]): Clip {
   return {
@@ -23,8 +23,8 @@ function makeEntry(
 }
 
 const run = (clipId: string, variant: VariantKey): RunState => ({ clipId, variant, status: "queued", interimText: "" });
-const TINY = "whisper-tiny.en@wasm";
-const BASE = "whisper-base.en@wasm";
+const TINY: LocalVariantKey = "whisper-tiny.en@wasm";
+const BASE: LocalVariantKey = "whisper-base.en@wasm";
 
 describe("unprocessedRuns", () => {
   it("returns replay models with no run and no entry", () => {
@@ -69,5 +69,25 @@ describe("unprocessedRuns", () => {
     const clip = makeClip("c1", ["whisper-tiny.en@webgpu", TINY]);
     const entries = [makeEntry("c1", "whisper-tiny.en", false, "n/a")];
     expect(unprocessedRuns([clip], {}, entries, "webgpu")).toEqual([{ clip, variants: [TINY] }]);
+  });
+});
+
+describe("variantsToRun", () => {
+  const models: LocalVariantKey[] = [TINY, BASE];
+
+  it("returns only the models without a run or measured entry unless finished ones are included", () => {
+    const entries = [makeEntry("c1", "whisper-tiny.en")];
+    expect(variantsToRun("c1", models, {}, entries, "wasm", false)).toEqual([BASE]);
+    expect(variantsToRun("c1", models, {}, entries, "wasm", true)).toEqual([TINY, BASE]);
+  });
+
+  it("treats a model with a run state as already run", () => {
+    const runs = { [`c1:${BASE}`]: run("c1", BASE) };
+    expect(variantsToRun("c1", models, runs, [], "wasm", false)).toEqual([TINY]);
+  });
+
+  it("ignores entries and runs of other clips and warm-up-only entries", () => {
+    const entries = [makeEntry("c2", "whisper-tiny.en"), makeEntry("c1", "whisper-base.en", true)];
+    expect(variantsToRun("c1", models, {}, entries, "wasm", false)).toEqual([TINY, BASE]);
   });
 });

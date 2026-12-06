@@ -1237,6 +1237,26 @@ h2:focus-visible {
   background: var(--surface-sunk);
 }
 
+.queue-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px 6px 18px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.queue-select-all {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-13);
+  color: var(--muted);
+}
+
+.queue-id .queue-check {
+  align-self: center;
+}
+
 .queue-id {
   grid-area: id;
   display: flex;
@@ -2365,4 +2385,8 @@ tbody th {
   dialog.panel[open] {
     animation: none;
   }
+}
+
+.queue-toolbar .button {
+  margin-left: auto;
 }

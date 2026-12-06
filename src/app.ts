@@ -366,6 +366,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
           remove: (clip) => clipActions.actions.remove(clip),
           setReference: (clip, text) => clipActions.actions.setReference(clip, text),
           useAsReference: (clip, text) => clipActions.actions.useAsReference(clip, text),
+          rerunMany: (clips, includeFinished) => clipActions.actions.rerunMany(clips, includeFinished),
         }),
       ),
     ),

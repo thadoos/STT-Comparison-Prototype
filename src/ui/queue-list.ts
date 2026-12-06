@@ -3,6 +3,7 @@ import type { Clip } from "../types";
 import type { LogEntry } from "../log/schema";
 import { formatDuration, h } from "./dom";
 import { clipHash } from "./route";
+import { bulkRerunBlocked, pruneSelection, selectAllState, toggleAll } from "../queue/selection";
 import { latestWebSpeechText, statusSummary } from "./queue-text";
 import { rowsForClip, sameRows, type RowData } from "./result-rows";
 
@@ -11,11 +12,13 @@ export interface QueueActions {
   remove(clip: Clip): void;
   setReference(clip: Clip, text: string): void;
   useAsReference(clip: Clip, text: string): void;
+  rerunMany(clips: Clip[], includeFinished: boolean): void;
 }
 
 interface Row {
   clip: Clip;
   root: HTMLElement;
+  check: HTMLInputElement;
   play: HTMLButtonElement;
   reference: HTMLInputElement;
   /** The read-only view of the reference text, shown until Edit is pressed. */
@@ -32,7 +35,12 @@ interface Row {
   rows: RowData[];
 }
 
-function createRow(clip: Clip, actions: QueueActions, getClip: (id: string) => Clip | undefined): Row {
+function createRow(
+  clip: Clip,
+  actions: QueueActions,
+  getClip: (id: string) => Clip | undefined,
+  onSelect: (id: string, on: boolean) => void,
+): Row {
   const current = (): Clip => getClip(clip.id) ?? clip;
   const play = h("button", { type: "button", class: "button button-small", onclick: () => actions.play(current()) }, "Play");
   const draft: { value: string | null } = { value: null };
@@ -103,12 +111,15 @@ function createRow(clip: Clip, actions: QueueActions, getClip: (id: string) => C
     useButton,
   );
   const summary = h("span", { class: "queue-summary" });
+  const check = h("input", { type: "checkbox", class: "queue-check", "aria-label": `Select clip ${clip.index}` });
+  check.addEventListener("change", () => onSelect(clip.id, check.checked));
   const root = h(
     "li",
     { class: "queue-row", "data-clip": clip.id },
     h(
       "div",
       { class: "queue-id" },
+      check,
       h(
         "a",
         {
@@ -146,7 +157,7 @@ function createRow(clip: Clip, actions: QueueActions, getClip: (id: string) => C
       ),
     ),
   );
-  return { clip, root, play, reference, shown, showText, draft, suggest, suggestText, useButton, summary, heard: "", rows: [] };
+  return { clip, root, check, play, reference, shown, showText, draft, suggest, suggestText, useButton, summary, heard: "", rows: [] };
 }
 
 /** Compact queue: one slim row per clip, newest first, keyed by clip id. */
@@ -154,6 +165,49 @@ export function createQueueList(store: Store<AppState>, actions: QueueActions): 
   const list = h("ul", { class: "queue-list" });
   const empty = h("p", { class: "empty-state" }, "No clips yet. Record a clip with the microphone, then press Process clips to run the selected models on it.");
   const rows = new Map<string, Row>();
+  let selected = new Set<string>();
+  const selectAll = h("input", { type: "checkbox", class: "queue-check", "aria-label": "Select all clips" });
+  const rerunButton = h("button", { type: "button", class: "button button-small" }, "Run selected");
+  const includeFinished = h("input", { type: "checkbox", class: "queue-check" });
+  includeFinished.addEventListener("change", () => renderToolbar(store.get()));
+  const toolbar = h(
+    "div",
+    { class: "queue-toolbar", hidden: true },
+    h("label", { class: "queue-select-all" }, selectAll, "Select all"),
+    h("label", { class: "queue-select-all" }, includeFinished, "Also re-run finished models"),
+    rerunButton,
+  );
+  const allIds = (): string[] => store.get().clips.map((c) => c.id);
+  const renderToolbar = (s: AppState): void => {
+    const ids = s.clips.map((c) => c.id);
+    selected = pruneSelection(selected, ids);
+    const state = selectAllState(selected, ids);
+    selectAll.checked = state === "all";
+    selectAll.indeterminate = state === "some";
+    for (const [id, row] of rows) row.check.checked = selected.has(id);
+    toolbar.hidden = ids.length === 0;
+    const verb = includeFinished.checked ? "Re-run" : "Run";
+    rerunButton.textContent = selected.size === 0 ? `${verb} selected` : `${verb} ${selected.size} selected`;
+    rerunButton.disabled = selected.size === 0 || bulkRerunBlocked(s);
+  };
+  const onSelect = (id: string, on: boolean): void => {
+    if (on) selected.add(id);
+    else selected.delete(id);
+    renderToolbar(store.get());
+  };
+  selectAll.addEventListener("change", () => {
+    selected = toggleAll(selected, allIds());
+    renderToolbar(store.get());
+  });
+  rerunButton.addEventListener("click", () => {
+    const s = store.get();
+    if (bulkRerunBlocked(s)) return;
+    const chosen = s.clips.filter((c) => selected.has(c.id)).sort((a, b) => a.index - b.index);
+    if (chosen.length === 0) return;
+    actions.rerunMany(chosen, includeFinished.checked);
+    selected = new Set();
+    renderToolbar(store.get());
+  });
   const getClip = (id: string): Clip | undefined => store.get().clips.find((c) => c.id === id);
 
   let prev: AppState | null = null;
@@ -185,7 +239,7 @@ export function createQueueList(store: Store<AppState>, actions: QueueActions): 
     ordered.forEach((clip, i) => {
       let row = rows.get(clip.id);
       if (!row) {
-        row = createRow(clip, actions, getClip);
+        row = createRow(clip, actions, getClip, onSelect);
         rows.set(clip.id, row);
       }
       row.clip = clip;
@@ -213,8 +267,12 @@ export function createQueueList(store: Store<AppState>, actions: QueueActions): 
     });
     empty.hidden = ordered.length > 0;
   };
-  const root = h("div", { class: "queue" }, empty, list);
-  render(store.get());
-  store.subscribe(render);
+  const root = h("div", { class: "queue" }, empty, toolbar, list);
+  const update = (s: AppState): void => {
+    render(s);
+    renderToolbar(s);
+  };
+  update(store.get());
+  store.subscribe(update);
   return root;
 }
