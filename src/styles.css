@@ -520,6 +520,39 @@ h2:focus-visible {
   min-width: 0;
 }
 
+.script-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.script-prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: var(--radius-control);
+  background: var(--surface-sunk);
+  text-align: center;
+}
+
+.script-label {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+.script-sentence {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--fs-20);
+  line-height: 1.35;
+}
+
 /* The mic stands alone in its card here, so no divider above it. */
 .queue-page .recorder .mic-area {
   margin-top: 0;
@@ -1263,10 +1296,13 @@ h2:focus-visible {
 
 .queue-row {
   display: grid;
-  grid-template-columns: 7.5rem minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "id actions"
+    "body body";
   align-items: center;
-  gap: 4px 12px;
-  padding: 4px 8px 4px 18px;
+  gap: 2px 12px;
+  padding: 8px 8px 12px 18px;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -1279,6 +1315,7 @@ h2:focus-visible {
 }
 
 .queue-id {
+  grid-area: id;
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -1302,41 +1339,76 @@ h2:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.queue-chips {
+.queue-body {
+  grid-area: body;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding-right: 10px;
+}
+
+.queue-reference {
+  min-height: 34px;
+}
+
+.queue-ref {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  align-items: baseline;
+  gap: 2px 10px;
 }
 
-.queue-chip {
-  display: inline-flex;
-  gap: 5px;
-  padding: 2px 9px;
-  border-radius: 999px;
+.queue-ref-label {
+  color: var(--muted);
   font-size: var(--fs-12);
-  line-height: 1.4;
+  font-weight: 500;
+}
+
+.queue-ref-text {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-14);
+}
+
+.queue-ref-text.is-empty {
+  color: var(--faint);
+  font-style: italic;
+}
+
+.queue-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: var(--fs-13);
+}
+
+.queue-suggest-label {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+.queue-suggest-text {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.queue-summary {
+  color: var(--muted);
+  font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
-.queue-chip-label {
-  font-weight: 400;
-}
-
-.variant-tag {
-  margin-left: 4px;
-  opacity: 0.75;
-  font-size: 0.92em;
-}
-
-.queue-chip-state {
-  font-weight: 600;
+.queue-summary:empty {
+  display: none;
 }
 
 .queue-actions {
+  grid-area: actions;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -2224,23 +2296,7 @@ tbody th {
   }
 
   .queue-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "id actions"
-      "chips chips";
     padding: 6px 4px 10px 14px;
-  }
-
-  .queue-id {
-    grid-area: id;
-  }
-
-  .queue-chips {
-    grid-area: chips;
-  }
-
-  .queue-actions {
-    grid-area: actions;
   }
 
   /* One row that scrolls sideways. */

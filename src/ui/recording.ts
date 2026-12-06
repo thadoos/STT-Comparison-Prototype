@@ -14,6 +14,8 @@ export interface RecordingDeps {
   saveClip(clip: Clip): Promise<void>;
   /** Stores a log entry and adds it to the state. */
   addEntry(entry: LogEntry): Promise<void>;
+  /** The next script sentence, called after a clip recorded from the script is saved. */
+  nextScriptSentence?(): string;
 }
 
 export interface NewClipInput {
@@ -24,6 +26,11 @@ export interface NewClipInput {
   referenceText?: string;
   /** Defaults to `DEFAULT_TAGS`. */
   tags?: ClipTags;
+}
+
+/** The clip fields for a recording read from the script: the sentence is the reference text and the clip is a sentence. */
+export function scriptInput(sentence: string | null): Pick<NewClipInput, "referenceText" | "tags"> {
+  return sentence === null ? {} : { referenceText: sentence, tags: { ...DEFAULT_TAGS, type: "sentence" } };
 }
 
 /** Builds the clip for a finished capture: next index, default tags, 16 kHz WAV. */
@@ -71,6 +78,8 @@ export function createRecordingController(deps: RecordingDeps): { toggle(): void
   let live: LiveSession | null = null;
   let models: VariantKey[] = [];
   let startedAtIso = "";
+  /** The script sentence being read for this recording, or null when recording freely. */
+  let scripted: string | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
 
   function startLive(lang: string): LiveSession {
@@ -98,6 +107,7 @@ export function createRecordingController(deps: RecordingDeps): { toggle(): void
   async function start(): Promise<void> {
     const s = store.get();
     models = s.settings.selectedModels.filter((m) => m !== "web-speech" || s.webSpeechSupported);
+    scripted = s.script.on ? s.script.sentence : null;
     store.set({ micBusy: true, liveText: "", liveError: null, elapsedMs: 0, level: 0 });
     const rec = new Recorder();
     try {
@@ -145,7 +155,10 @@ export function createRecordingController(deps: RecordingDeps): { toggle(): void
       stats: result.stats,
       capture: result.applied,
       models,
+      ...scriptInput(scripted),
     });
+    const usedScript = scripted !== null;
+    scripted = null;
     const key = runKey(clip.id, "web-speech");
     if (session) {
       store.set((st) => ({
@@ -165,6 +178,10 @@ export function createRecordingController(deps: RecordingDeps): { toggle(): void
       return;
     }
     store.set({ micBusy: false });
+    if (usedScript && deps.nextScriptSentence) {
+      const next = deps.nextScriptSentence();
+      store.set((st) => ({ script: { ...st.script, sentence: next } }));
+    }
     const warnings = [clip.stats.tooQuiet ? "it may be too quiet" : null, clip.stats.clipped ? "it is clipped" : null].filter(
       Boolean,
     );

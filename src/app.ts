@@ -38,7 +38,10 @@ import { createModelsPanel } from "./ui/panels/models-panel";
 import { createSettingsPanel } from "./ui/panels/settings-panel";
 import { createSummaryPanel } from "./ui/panels/summary-panel";
 import { createRecordingController } from "./ui/recording";
+import { createScriptPicker } from "./ui/script-picker";
 import { liveHash, parseRoute, resultsHash } from "./ui/route";
+import { createDeck } from "./script/deck";
+import { SCRIPT_SENTENCES } from "./script/sentences";
 
 const APP_TITLE = "Speech-to-Text Comparison";
 
@@ -56,6 +59,7 @@ function sameKeys(a: readonly string[], b: readonly string[]): boolean {
 export async function startApp(root: HTMLElement): Promise<void> {
   // Read before anything saves the settings: bare model ids from settings stored before variants.
   const legacySelected: ModelId[] = legacySelectedModels();
+  const scriptDeck = createDeck(SCRIPT_SENTENCES);
   const store: Store<AppState> = createStore<AppState>({
     sessionId: crypto.randomUUID(),
     settings: loadSettings(),
@@ -70,6 +74,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     modelStates: initialModelStates(),
     modelStatesReady: false,
     compareFilter: [],
+    script: { on: false, sentence: scriptDeck.next() },
     storage: null,
     webSpeechSupported: isWebSpeechSupported(),
     liveText: "",
@@ -207,6 +212,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     addEntry: async (e) => {
       await addEntry(e);
     },
+    nextScriptSentence: () => scriptDeck.next(),
   });
 
   const clipActions = createClipActions({
@@ -330,7 +336,15 @@ export async function startApp(root: HTMLElement): Promise<void> {
     h(
       "div",
       { class: "record-main" },
-      h("div", { class: "recorder" }, createMic(store, () => recording.toggle())),
+      h(
+        "div",
+        { class: "recorder" },
+        createScriptPicker(store, {
+          setOn: (on) => store.set((st) => ({ script: { ...st.script, on } })),
+          next: () => store.set((st) => ({ script: { ...st.script, sentence: scriptDeck.next() } })),
+        }),
+        createMic(store, () => recording.toggle()),
+      ),
       h(
         "section",
         { class: "clips", "aria-labelledby": "clips-heading" },
@@ -349,6 +363,8 @@ export async function startApp(root: HTMLElement): Promise<void> {
         createQueueList(store, {
           play: (clip) => clipActions.actions.play(clip),
           remove: (clip) => clipActions.actions.remove(clip),
+          setReference: (clip, text) => clipActions.actions.setReference(clip, text),
+          useAsReference: (clip, text) => clipActions.actions.useAsReference(clip, text),
         }),
       ),
     ),

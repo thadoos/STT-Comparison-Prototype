@@ -89,6 +89,8 @@ export interface AppState {
   liveActive: boolean;
   /** Variants the Compare table is limited to (session only); empty shows every variant. */
   compareFilter: VariantKey[];
+  /** Read-from-script recording: when on, a recording's reference text is the sentence shown. */
+  script: { on: boolean; sentence: string };
 }
 
 export function runKey(clipId: string, variant: VariantKey): string {
