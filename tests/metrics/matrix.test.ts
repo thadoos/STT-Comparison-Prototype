@@ -179,6 +179,62 @@ describe("buildMatrix", () => {
   });
 });
 
+describe("buildMatrix model filter", () => {
+  const B = "whisper-base.en@wasm";
+  const W = "web-speech";
+  const clips = [clip("a", 1), clip("b", 2), clip("c", 3)];
+  const es = wrap([
+    entry({ clip: "a", wer: 0.1 }),
+    entry({ clip: "a", model: "whisper-base.en", wer: 0.2 }),
+    entry({ clip: "b", wer: 0.3 }),
+    entry({ clip: "c", model: "whisper-base.en", wer: 0.4 }),
+    entry({ clip: "c", wer: 0.5 }),
+    entry({ clip: "c", model: "web-speech", wer: 0.6 }),
+  ]);
+
+  it("lists every variant in allVariants whatever the filter", () => {
+    const m = buildMatrix(clips, es, "wer", "wasm", [T, B]);
+    expect(m.allVariants).toEqual([T, B, W]);
+    expect(m.variants).toEqual([T, B]);
+  });
+
+  it("keeps only the chosen columns and the clips that ran all of them", () => {
+    const m = buildMatrix(clips, es, "wer", "wasm", [T, B]);
+    expect(m.rows.map((r) => r.clip.id)).toEqual(["c", "a"]);
+    expect(m.rows[0]?.cells[T]?.value).toBe(0.5);
+    expect(m.rows[0]?.cells[B]?.value).toBe(0.4);
+  });
+
+  it("totals only count the shared clips", () => {
+    const m = buildMatrix(clips, es, "wer", "wasm", [T, B]);
+    expect(m.totals[T]?.runs).toBe(2);
+    expect(m.totals[T]?.mean).toBeCloseTo(0.3);
+    expect(m.totals[W]).toBeUndefined();
+  });
+
+  it("a single chosen model keeps every clip it ran", () => {
+    const m = buildMatrix(clips, es, "wer", "wasm", [T]);
+    expect(m.variants).toEqual([T]);
+    expect(m.rows.map((r) => r.clip.id)).toEqual(["c", "b", "a"]);
+  });
+
+  it("does not count a skipped run as having the model", () => {
+    const skipped = wrap([
+      entry({ clip: "a", wer: 0.1 }),
+      entry({ clip: "a", model: "whisper-base.en", error: { kind: "other", message: NOT_DOWNLOADED } }),
+      entry({ clip: "b", wer: 0.1 }),
+      entry({ clip: "b", model: "whisper-base.en", wer: 0.2 }),
+    ]);
+    const m = buildMatrix([clip("a", 1), clip("b", 2)], skipped, "wer", "wasm", [T, B]);
+    expect(m.rows.map((r) => r.clip.id)).toEqual(["b"]);
+  });
+
+  it("ignores chosen variants that no clip has, and an empty choice means no filter", () => {
+    expect(buildMatrix(clips, es, "wer", "wasm", ["whisper-small.en@wasm"]).rows).toHaveLength(3);
+    expect(buildMatrix(clips, es, "wer", "wasm", []).variants).toEqual([T, B, W]);
+  });
+});
+
 describe("formatMetric", () => {
   it("formats WER", () => {
     expect(formatMetric("wer", 0)).toBe("0%");

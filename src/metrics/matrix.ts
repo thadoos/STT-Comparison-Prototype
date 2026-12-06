@@ -40,9 +40,13 @@ export interface MatrixRow {
   cells: Partial<Record<VariantKey, MatrixCell>>;
 }
 
-/** Columns are variants: the same model on WebGPU and on WASM are two columns. */
+/**
+ * Columns are variants: the same model on WebGPU and on WASM are two columns. `variants` are the columns
+ * shown (the filter applied); `allVariants` are all that exist, for building the filter itself.
+ */
 export interface Matrix {
   variants: VariantKey[];
+  allVariants: VariantKey[];
   rows: MatrixRow[];
   totals: Partial<Record<VariantKey, MatrixTotals>>;
 }
@@ -68,6 +72,11 @@ export function buildMatrix(
   metric: MatrixMetric,
   /** Backend for older local-model entries that name none (see `entryVariantKey`). */
   legacy: LocalBackend,
+  /**
+   * Show only these variants, and only the clips that have a (non-skipped) run of every one of them, so the
+   * totals compare the same clips. Variants that no clip has are ignored; none left means no filter.
+   */
+  only: readonly VariantKey[] = [],
 ): Matrix {
   // Latest non-warmup entry per clip and variant (later entries win), as in rowsForClip.
   const latest = new Map<string, Map<VariantKey, LogEntry>>();
@@ -86,7 +95,9 @@ export function buildMatrix(
     for (const m of c.models) present.add(m);
     for (const [m, e] of latest.get(c.id) ?? []) if (!isSkippedRun(e)) present.add(m);
   }
-  const variants = sortVariants(present);
+  const allVariants = sortVariants(present);
+  const chosen = allVariants.filter((v) => only.includes(v));
+  const variants = chosen.length > 0 ? chosen : allVariants;
 
   const rows: MatrixRow[] = [...clips]
     .sort((a, b) => b.index - a.index)
@@ -102,7 +113,11 @@ export function buildMatrix(
         };
       }
       return { clip, cells };
-    });
+    })
+    .filter((row) => chosen.every((v) => {
+      const cell = row.cells[v];
+      return cell !== undefined && !isSkippedRun(cell.entry);
+    }));
 
   const totals: Partial<Record<VariantKey, MatrixTotals>> = {};
   for (const variant of variants) {
@@ -124,7 +139,7 @@ export function buildMatrix(
       worst: values.length ? Math.max(...values) : null,
     };
   }
-  return { variants, rows, totals };
+  return { variants, allVariants, rows, totals };
 }
 
 export function formatMetric(metric: MatrixMetric, value: number | null): string {
