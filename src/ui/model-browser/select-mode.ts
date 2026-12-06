@@ -4,6 +4,7 @@ import type { AppState } from "../../state/store";
 import type { VariantKey } from "../../types";
 import { h } from "../dom";
 import { selectedCounts } from "./groups";
+import { pickButton } from "./pick-row";
 import type { ModelBrowserMode, VariantRowContext } from "./model-browser";
 
 /** The run targets the Record and Live pages can use: downloaded variants on an available backend, then Web Speech where supported. */
@@ -26,20 +27,7 @@ export interface SelectModeActions {
  */
 export function createSelectMode(actions: SelectModeActions): ModelBrowserMode {
   const toggleRow = (key: VariantKey, name: string, status: string, selected: boolean, selectable: boolean, label: string): HTMLElement =>
-    h(
-      "button",
-      {
-        type: "button",
-        class: "mb-pick",
-        "aria-pressed": String(selected),
-        "aria-label": `${label}, ${status}`,
-        "data-key": key,
-        disabled: !selectable,
-        onclick: () => actions.toggle(key),
-      },
-      h("span", { class: "mb-check", "aria-hidden": "true" }),
-      h("span", { class: "mb-variant-text" }, h("span", { class: "mb-variant-name" }, name), h("span", { class: "mb-variant-status" }, status)),
-    );
+    pickButton({ key, name, status, selected, selectable, label, onToggle: actions.toggle });
 
   return {
     ariaLabel: "Models for the next recording",

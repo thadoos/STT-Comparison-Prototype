@@ -32,6 +32,7 @@ import { createMic } from "./ui/mic";
 import { createModelManager, type ModelManager } from "./ui/model-manager";
 import { createModelSelect, offeredVariants } from "./ui/model-select";
 import { createQueueList } from "./ui/queue-list";
+import { createCompareFilterPanel } from "./ui/panels/compare-filter-panel";
 import { createInfoPanel } from "./ui/panels/info-panel";
 import { createModelsPanel } from "./ui/panels/models-panel";
 import { createSettingsPanel } from "./ui/panels/settings-panel";
@@ -68,6 +69,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     elapsedMs: 0,
     modelStates: initialModelStates(),
     modelStatesReady: false,
+    compareFilter: [],
     storage: null,
     webSpeechSupported: isWebSpeechSupported(),
     liveText: "",
@@ -251,6 +253,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
     settings: createSettingsPanel(store, updateSettings),
     info: createInfoPanel(store),
     summary: createSummaryPanel(store),
+    compareFilter: createCompareFilterPanel(store),
   };
   const compareButton = h("a", { class: "button", href: resultsHash() }, "Compare clips");
   const recordNavLink = h("a", { class: "tab", href: "#/" }, "Record");
@@ -300,7 +303,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
       compareHeading,
       h("p", { class: "page-sub" }, "Every clip against every model and backend, for one metric at a time. Select a row to open the clip."),
     ),
-    createComparePage(store),
+    createComparePage(store, { openFilter: () => panels.compareFilter.open() }),
   );
   const clipPage = createClipPage(store, {
     ...clipActions.actions,

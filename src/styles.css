@@ -1352,6 +1352,20 @@ h2:focus-visible {
   margin-bottom: 14px;
 }
 
+.compare-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 0 14px;
+}
+
+.compare-filter-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-13);
+}
+
 .segmented {
   display: inline-flex;
   flex-wrap: wrap;
@@ -2012,6 +2026,17 @@ dialog.confirm .button-danger:hover:not(:disabled) {
 
 .panel-body .dialog-actions {
   margin-bottom: 12px;
+}
+
+/* A panel that holds only a browser: it fills the panel instead of sitting in a second box. */
+.panel-body.panel-body-browser {
+  padding: 0;
+}
+
+.panel-body.panel-body-browser .model-browser {
+  margin: 0;
+  border: none;
+  border-radius: 0 0 var(--radius-dialog) var(--radius-dialog);
 }
 
 /* Models panel */

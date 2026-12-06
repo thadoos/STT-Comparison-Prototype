@@ -21,6 +21,8 @@ let chosenMetric: MatrixMetric = "wer";
 export interface ComparePageOptions {
   /** Called when a row is clicked. Defaults to navigating to the clip hash. */
   onOpenClip?(clipId: string): void;
+  /** Opens the model filter. */
+  openFilter?(): void;
 }
 
 /** Stats across clips: one row per clip, one column per model, for the chosen metric. No transcript text. */
@@ -69,6 +71,18 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
     legend,
     legendNote,
   );
+  const filterButton = h(
+    "button",
+    { type: "button", class: "button button-small", "aria-haspopup": "dialog", onclick: () => options.openFilter?.() },
+    "Filter models",
+  );
+  const filterHint = h("p", { class: "compare-filter-hint" });
+  const showAll = h(
+    "button",
+    { type: "button", class: "button button-text button-small", onclick: () => store.set({ compareFilter: [] }) },
+    "Show all",
+  );
+  const filter = h("div", { class: "compare-filter" }, filterButton, filterHint, showAll);
 
   const emptyNoClips = h(
     "p",
@@ -84,6 +98,11 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
     h("a", { href: "#/" }, "Record page"),
     ".",
   );
+  const emptyFiltered = h(
+    "p",
+    { class: "empty-state" },
+    "No clip has a run of every chosen model. Choose fewer models, or show all.",
+  );
   const caption = h("caption", { class: "visually-hidden" });
   const thead = h("thead");
   const tbody = h("tbody");
@@ -97,17 +116,27 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
   let prev: AppState | null = null;
   let prevMetric: MatrixMetric | null = null;
   function render(s: AppState, force = false): void {
-    if (!force && prev && prev.clips === s.clips && prev.entries === s.entries && prevMetric === chosenMetric) return;
+    if (!force && prev && prev.clips === s.clips && prev.entries === s.entries && prev.compareFilter === s.compareFilter && prevMetric === chosenMetric) return;
     prev = s;
     prevMetric = chosenMetric;
     for (const [id, input] of radios) input.checked = id === chosenMetric;
     const metric = chosenMetric;
     const label = METRICS.find((m) => m.id === metric)?.label ?? "";
-    const matrix = buildMatrix(s.clips, s.entries, metric, legacyOf(s));
+    const matrix = buildMatrix(s.clips, s.entries, metric, legacyOf(s), s.compareFilter);
     const hasData = matrix.rows.some((r) => Object.keys(r.cells).length > 0);
+    const filtering = matrix.allVariants.some((v) => s.compareFilter.includes(v));
+    const noMatch = filtering && matrix.rows.length === 0;
     emptyNoClips.hidden = s.clips.length > 0;
-    emptyNotProcessed.hidden = s.clips.length === 0 || hasData;
+    emptyNotProcessed.hidden = s.clips.length === 0 || hasData || noMatch;
+    emptyFiltered.hidden = !noMatch;
     toolbar.hidden = s.clips.length === 0;
+    filter.hidden = matrix.allVariants.length < 2;
+    showAll.hidden = !filtering;
+    filterHint.hidden = !filtering;
+    if (filtering) {
+      const total = buildMatrix(s.clips, s.entries, metric, legacyOf(s)).rows.filter((r) => Object.keys(r.cells).length > 0).length;
+      filterHint.textContent = `Only clips that ran every chosen model: ${matrix.rows.length} of ${total}.`;
+    }
     const isWer = metric === "wer" || metric === "werPunct";
     legend.hidden = !isWer;
     legendNote.hidden = isWer;
@@ -211,8 +240,10 @@ export function createComparePage(store: Store<AppState>, options: ComparePageOp
     "div",
     { class: "compare-page" },
     toolbar,
+    filter,
     emptyNoClips,
     emptyNotProcessed,
+    emptyFiltered,
     wrap,
   );
   render(store.get(), true);

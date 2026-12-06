@@ -87,6 +87,8 @@ export interface AppState {
   queueRunning: boolean;
   /** True from the start of a Live session until it has released the microphone and the engine. */
   liveActive: boolean;
+  /** Variants the Compare table is limited to (session only); empty shows every variant. */
+  compareFilter: VariantKey[];
 }
 
 export function runKey(clipId: string, variant: VariantKey): string {
