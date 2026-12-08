@@ -29,6 +29,7 @@ import { createLivePage } from "./ui/live-page";
 import { confirmDialog } from "./ui/dialog";
 import { h } from "./ui/dom";
 import { exportBlockedReason, openExport } from "./ui/export-dialog";
+import { openImport } from "./ui/import-flow";
 import { createMic } from "./ui/mic";
 import { createModelManager, type ModelManager } from "./ui/model-manager";
 import { createModelSelect, offeredVariants } from "./ui/model-select";
@@ -392,6 +393,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
         navButton("Info", () => panels.info.open()),
         navButton("Summary", () => panels.summary.open()),
         exportButton,
+        navButton("Import", () => openImport(store, announce)),
       ),
       exportHint,
     ),

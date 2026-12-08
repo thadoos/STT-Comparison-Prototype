@@ -87,6 +87,17 @@ export async function putEntry(key: number, e: LogEntry): Promise<void> {
   await (await openDb()).put("entries", e, key);
 }
 
+/** Adds imported clips and their entries, all or nothing. */
+export async function importResults(clips: Clip[], entries: LogEntry[]): Promise<void> {
+  const tx = (await openDb()).transaction(["clips", "entries"], "readwrite");
+  await Promise.all([
+    ...clips.map((c) => tx.objectStore("clips").add(c)),
+    ...entries.map((e) => tx.objectStore("entries").add(e)),
+    tx.done,
+  ]);
+}
+
+/** Every entry, oldest run first: readers take the last one as the latest, and imports add older runs. */
 export async function listEntries(): Promise<{ key: number; entry: LogEntry }[]> {
   const db = await openDb();
   const tx = db.transaction("entries", "readonly");
@@ -96,7 +107,8 @@ export async function listEntries(): Promise<{ key: number; entry: LogEntry }[]>
     out.push({ key: cursor.key, entry: cursor.value });
     cursor = await cursor.continue();
   }
-  return out;
+  // The sort is stable, so equal times keep key order.
+  return out.sort((a, b) => a.entry.run.timestamp.localeCompare(b.entry.run.timestamp));
 }
 
 export async function clearAll(): Promise<void> {

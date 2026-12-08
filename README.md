@@ -19,7 +19,8 @@ A static web app for comparing speech-to-text (STT) engines on real devices with
 - **Live:** continuous transcription from the microphone with one model at a time, with latency and real-time-factor stats.
 - **Models:** browse, download and delete models per backend, and see how much storage is used.
 - **Settings and Info:** microphone constraints, timeouts, and device and backend details.
-- **Export:** JSON, CSV, WAV, or a ZIP of all three, behind a consent notice.
+- **Export:** JSON (clips and results, no audio), CSV, or a ZIP of the logs and WAV files, behind a consent notice.
+- **Import:** merge a JSON export from another site (for example local into the deployed one). Nothing is overwritten. Imported clips have no audio, so they cannot be played or re-run.
 
 Record and Live share the same model selector. Record selects several models to run on each clip; Live selects one.
 
@@ -67,7 +68,7 @@ npm run preview  # serve the production build locally
 - `src/audio`, `src/live`: recording, resampling and live transcription
 - `src/engines`: local-model and Web Speech engines
 - `src/models`, `src/device`: model catalogue, variants, and backend detection
-- `src/queue`, `src/metrics`, `src/log`: running clips, accuracy and timing metrics, and the run log and export
+- `src/queue`, `src/metrics`, `src/log`: running clips, accuracy and timing metrics, and the run log, export and import
 - `src/store`, `src/state`: IndexedDB storage, settings and app state
 - `src/ui`, `src/script`: pages, panels and the reference sentences
 - `scripts/`: Vite plugins (service worker, development samples)

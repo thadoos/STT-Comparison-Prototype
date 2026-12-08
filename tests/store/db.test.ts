@@ -2,8 +2,10 @@ import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DeviceInfo } from "../../src/log/schema";
 import { buildEntry } from "../../src/log/entry";
+import { toResultsJson } from "../../src/log/export";
+import { parseResults, planImport } from "../../src/log/import";
 import {
-  type InProgress, addEntry, clearAll, deleteClip, getInProgress, listClips, listEntries, putClip, recoverCrash, setInProgress,
+  type InProgress, addEntry, clearAll, deleteClip, getInProgress, importResults, listClips, listEntries, putClip, recoverCrash, setInProgress,
 } from "../../src/store/db";
 import { DEFAULT_TAGS, type Clip } from "../../src/types";
 
@@ -48,6 +50,42 @@ beforeEach(async () => {
 });
 
 describe("db", () => {
+  const at = (clip: Clip, timestamp: string) => {
+    const e = entryFor(clip);
+    return { ...e, run: { ...e.run, timestamp } };
+  };
+
+  it("lists entries by run time, not insert order", async () => {
+    const clip = makeClip("a", 1);
+    await addEntry(at(clip, "2026-02-02T00:00:00.000Z"));
+    await addEntry(at(clip, "2026-01-01T00:00:00.000Z"));
+    expect((await listEntries()).map((x) => x.entry.run.timestamp)).toEqual([
+      "2026-01-01T00:00:00.000Z",
+      "2026-02-02T00:00:00.000Z",
+    ]);
+  });
+
+  it("imports clips and entries together", async () => {
+    const clip: Clip = { ...makeClip("a", 1), wav: null };
+    await importResults([clip], [at(clip, "2026-01-01T00:00:00.000Z")]);
+    expect(await listClips()).toEqual([clip]);
+    expect(await listEntries()).toHaveLength(1);
+  });
+
+  it("restores a deleted imported clip", async () => {
+    const source = makeClip("a", 1);
+    const file = parseResults(toResultsJson([source], [at(source, "2026-01-01T00:00:00.000Z")]));
+    const run = async () => {
+      const plan = planImport(file, await listClips(), (await listEntries()).map((x) => x.entry), "wasm");
+      await importResults(plan.clips, plan.entries);
+    };
+    await run();
+    await deleteClip("a");
+    await run();
+    expect((await listClips()).map((c) => c.id)).toEqual(["a"]);
+    expect(await listEntries()).toHaveLength(1);
+  });
+
   it("putClip/listClips round-trip preserves Blob size", async () => {
     await putClip(makeClip("b", 2));
     await putClip(makeClip("a", 1));

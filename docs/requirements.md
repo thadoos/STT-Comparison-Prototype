@@ -52,6 +52,7 @@
 - Each recording is kept as lossless WAV in memory or IndexedDB for the session.
 - Playback is available for every clip. Audio is cleared on request (a "clear all" button) or when the session ends.
 - Export of audio as WAV and of the log is explicit, with a short consent notice. Nothing is uploaded anywhere.
+- The JSON export (clips without audio, plus the log) can be imported on another site. Import merges and never overwrites.
 
 **FR3. Engines**
 - **Local Whisper:**
