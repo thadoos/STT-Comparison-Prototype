@@ -131,7 +131,9 @@ function cell(entry: LogEntry, column: string): string {
   const v = getPath(entry, column);
   if (v === null || v === undefined) return "";
   if (JSON_COLUMNS.has(column)) return escapeCell(JSON.stringify(v));
-  return escapeCell(String(v));
+  // Spreadsheets run text starting like this as a formula; numbers such as -5 stay as they are.
+  const text = typeof v === "string" && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v);
+  return escapeCell(text);
 }
 
 export function toCsv(entries: LogEntry[]): string {

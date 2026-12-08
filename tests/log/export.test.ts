@@ -141,6 +141,22 @@ describe("toCsv", () => {
   });
 });
 
+describe("CSV formulas", () => {
+  const column = (entry: LogEntry, name: string): string | undefined => parseCsv(toCsv([entry]))[1]?.[CSV_COLUMNS.indexOf(name)];
+
+  it("prefixes text a spreadsheet would run as a formula", () => {
+    for (const text of ["=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx"]) {
+      expect(column(makeEntry({ finalText: text }), "finalText"), JSON.stringify(text)).toBe(`'${text}`);
+    }
+  });
+
+  it("leaves numbers and ordinary text alone", () => {
+    const entry = makeEntry({ finalText: "a = b - c" });
+    expect(column({ ...entry, timings: { ...entry.timings, processingMs: -5 } }, "timings.processingMs")).toBe("-5");
+    expect(column(entry, "finalText")).toBe("a = b - c");
+  });
+});
+
 describe("CSV BOM", () => {
   it("toCsv has no BOM; toCsvFile prepends one", () => {
     expect(toCsv([makeEntry()]).startsWith("schemaVersion,")).toBe(true);
