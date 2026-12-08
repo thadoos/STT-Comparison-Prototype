@@ -150,6 +150,12 @@ describe("CSV formulas", () => {
     }
   });
 
+  it("prefixes formulas hidden in non-text values of an imported entry", () => {
+    const entry = makeEntry();
+    const crafted = { ...entry, device: { ...entry.device, platform: ["=1+1"] } } as unknown as LogEntry;
+    expect(column(crafted, "device.platform")).toBe("'=1+1");
+  });
+
   it("leaves numbers and ordinary text alone", () => {
     const entry = makeEntry({ finalText: "a = b - c" });
     expect(column({ ...entry, timings: { ...entry.timings, processingMs: -5 } }, "timings.processingMs")).toBe("-5");
