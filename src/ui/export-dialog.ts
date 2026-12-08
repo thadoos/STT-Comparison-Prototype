@@ -1,4 +1,4 @@
-import { buildZip, downloadBlob, exportFilename, toCsvFile, toJson } from "../log/export";
+import { buildZip, downloadBlob, exportFilename, toCsvFile, toResultsJson } from "../log/export";
 import type { AppState, Store } from "../state/store";
 import * as db from "../store/db";
 import { choiceDialog, type DialogBlock } from "./dialog";
@@ -21,11 +21,11 @@ export async function openExport(store: Store<AppState>, announce: (message: str
   const body = h(
     "div",
     null,
-    h("p", null, "Exports stay on this device. Nothing is uploaded. Files contain your voice recordings and transcripts."),
+    h("p", null, "Exports stay on this device. Nothing is uploaded. Files contain your transcripts, and the ZIP also your voice recordings."),
     h(
       "ul",
       null,
-      h("li", null, "JSON: the log, one object per run."),
+      h("li", null, "JSON: clips and results without audio. Import it on another site."),
       h("li", null, "CSV: the log, one row per run."),
       h("li", null, "ZIP: both logs and every clip as a WAV file."),
     ),
@@ -45,7 +45,7 @@ export async function openExport(store: Store<AppState>, announce: (message: str
     const entries = (await db.listEntries()).map((x) => x.entry);
     const sessionId = store.get().sessionId;
     if (format === "json") {
-      downloadBlob(new Blob([toJson(entries)], { type: "application/json" }), exportFilename(sessionId, "json"));
+      downloadBlob(new Blob([toResultsJson(store.get().clips, entries)], { type: "application/json" }), exportFilename(sessionId, "json"));
     } else if (format === "csv") {
       downloadBlob(new Blob([toCsvFile(entries)], { type: "text/csv;charset=utf-8" }), exportFilename(sessionId, "csv"));
     } else {

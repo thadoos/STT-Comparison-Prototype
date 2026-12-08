@@ -93,6 +93,27 @@ export function toJson(entries: LogEntry[]): string {
   return JSON.stringify(entries.map(withWerPunct), null, 2);
 }
 
+/** A clip as stored in a results file: everything but the audio. */
+export type ClipRecord = Omit<Clip, "wav">;
+
+/** The JSON export, which `parseResults` reads back. */
+export interface ResultsFile {
+  format: "stt-compare-results";
+  version: 1;
+  clips: ClipRecord[];
+  entries: LogEntry[];
+}
+
+export function toResultsJson(clips: Clip[], entries: LogEntry[]): string {
+  const file: ResultsFile = {
+    format: "stt-compare-results",
+    version: 1,
+    clips: clips.map(({ wav: _wav, ...record }) => record),
+    entries: entries.map(withWerPunct),
+  };
+  return JSON.stringify(file, null, 2);
+}
+
 function getPath(obj: unknown, path: string): unknown {
   let cur: unknown = obj;
   for (const key of path.split(".")) {
