@@ -14,7 +14,12 @@ function importBlockedReason(s: AppState): string | null {
 const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 /** Merges one results file into storage and state; returns what to tell the tester. */
-async function importFile(store: Store<AppState>, file: File): Promise<string> {
+export async function importFile(
+  store: Store<AppState>,
+  file: File,
+  /** Ids of clips deleted in this session, whose edits and runs are dropped; imported ones leave it. */
+  deleted: Set<string>,
+): Promise<string> {
   const why = importBlockedReason(store.get());
   if (why !== null) return why;
   try {
@@ -24,6 +29,7 @@ async function importFile(store: Store<AppState>, file: File): Promise<string> {
     if (plan.clips.length === 0 && plan.entries.length === 0) return "Nothing new to import.";
     await db.importResults(plan.clips, plan.entries);
     const entries = await db.listEntries();
+    for (const clip of plan.clips) deleted.delete(clip.id);
     store.set((now) => ({ clips: [...now.clips, ...plan.clips], entries }));
     return `Imported ${count(plan.clips.length, "clip")} and ${count(plan.entries.length, "result")}.`;
   } catch (err) {
@@ -32,7 +38,7 @@ async function importFile(store: Store<AppState>, file: File): Promise<string> {
 }
 
 /** Asks for a results file made by the JSON export and merges it. */
-export function openImport(store: Store<AppState>, announce: (message: string) => void): void {
+export function openImport(store: Store<AppState>, announce: (message: string) => void, deleted: Set<string>): void {
   const report = (message: string): void => {
     announce(message);
     void choiceDialog("Import", h("p", null, message), [], "Close");
@@ -45,7 +51,7 @@ export function openImport(store: Store<AppState>, announce: (message: string) =
   const input = h("input", { type: "file", accept: ".json,application/json" });
   input.addEventListener("change", () => {
     const file = input.files?.[0];
-    if (file) void importFile(store, file).then(report);
+    if (file) void importFile(store, file, deleted).then(report);
   });
   input.click();
 }

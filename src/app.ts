@@ -393,7 +393,7 @@ export async function startApp(root: HTMLElement): Promise<void> {
         navButton("Info", () => panels.info.open()),
         navButton("Summary", () => panels.summary.open()),
         exportButton,
-        navButton("Import", () => openImport(store, announce)),
+        navButton("Import", () => openImport(store, announce, deleted)),
       ),
       exportHint,
     ),
