@@ -171,6 +171,12 @@ beforeEach(async () => {
 });
 
 describe("QueueRunner", () => {
+  it("ignores a clip with no audio", () => {
+    const h = makeRunner();
+    h.runner.enqueue({ ...makeClip("imported", 1), wav: null }, [TV, BV]);
+    expect(h.states).toEqual([]);
+  });
+
   it("processes two clips x two models with exactly two loads", async () => {
     const h = makeRunner();
     h.runner.enqueue(c1, [TV, BV]);

@@ -36,7 +36,8 @@ export interface Clip {
   sessionId: string;
   index: number;
   createdAt: string;
-  wav: Blob;
+  /** The recording. Null for a clip imported from a results file, which cannot be played or run. */
+  wav: Blob | null;
   stats: AudioStats;
   capture: AppliedCapture;
   referenceText: string;

@@ -159,6 +159,12 @@ describe("exportFilename", () => {
 });
 
 describe("buildZip", () => {
+  it("leaves clips without audio out of the ZIP", async () => {
+    const blob = await buildZip([], [makeClip(1), { ...makeClip(2), wav: null }]);
+    const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+    expect(Object.keys(files).filter((f) => f.startsWith("audio/"))).toEqual(["audio/clip-001-c1.wav"]);
+  });
+
   it("contains log.json, log.csv and the clip at audio/<audio.file>", async () => {
     const entry = makeEntry();
     const blob = await buildZip([entry], [makeClip(1)]);

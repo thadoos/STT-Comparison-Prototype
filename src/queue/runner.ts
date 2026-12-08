@@ -164,6 +164,7 @@ export class QueueRunner {
 
   /** Queues `clip` for each local variant in `variants` (Web Speech is skipped). A run already pending is not added twice. */
   enqueue(clip: Clip, variants: readonly VariantKey[]): void {
+    if (clip.wav === null) return;
     for (const variant of variants) {
       if (!isLocalVariantKey(variant)) continue;
       const key = runId(clip.id, variant);
@@ -412,6 +413,7 @@ export class QueueRunner {
     let error: EntryError = null;
     let probe: ResourceProbe | null = null;
     try {
+      if (clip.wav === null) throw new Error("This clip has no audio.");
       const { pcm } = decodeWav(await clip.wav.arrayBuffer());
       probe = this.opts.probe?.() ?? null;
       result = await engine.transcribe(pcm, { durationMs, timeoutMs });

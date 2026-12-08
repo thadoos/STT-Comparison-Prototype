@@ -53,7 +53,7 @@ describe("db", () => {
     await putClip(makeClip("a", 1));
     const clips = await listClips();
     expect(clips.map((c) => c.id)).toEqual(["a", "b"]);
-    expect(clips[0]?.wav.size).toBe(100);
+    expect(clips[0]?.wav?.size).toBe(100);
   });
 
   it("deleteClip removes its entries", async () => {

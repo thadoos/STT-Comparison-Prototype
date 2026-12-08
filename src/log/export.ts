@@ -132,6 +132,7 @@ export async function buildZip(entries: LogEntry[], clips: Clip[]): Promise<Blob
     "log.csv": strToU8(toCsvFile(entries)),
   };
   for (const clip of clips) {
+    if (clip.wav === null) continue;
     const name = `audio/${clipFileName(clip)}`;
     files[name] = [new Uint8Array(await clip.wav.arrayBuffer()), { level: 0 }];
   }

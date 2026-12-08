@@ -23,6 +23,9 @@ export const CONDITION_LABELS: Record<Condition, string> = {
   noisy: "Noisy",
 };
 
+/** Shown in place of Play and Re-run for imported clips. */
+export const NO_AUDIO_LABEL = "Imported, no audio";
+
 export const TYPE_LABELS: Record<ClipType, string> = {
   command: "Command",
   sentence: "Sentence",
@@ -112,8 +115,12 @@ export function createClipCard(clip: Clip, actions: ClipActions, getClip: (id: s
       h(
         "div",
         { class: "clip-actions" },
-        play,
-        h("button", { type: "button", class: "button", "aria-label": `Re-run clip ${clip.index}`, onclick: () => actions.rerun(current()) }, "Re-run"),
+        ...(clip.wav === null
+          ? [h("span", { class: "muted" }, NO_AUDIO_LABEL)]
+          : [
+              play,
+              h("button", { type: "button", class: "button", "aria-label": `Re-run clip ${clip.index}`, onclick: () => actions.rerun(current()) }, "Re-run"),
+            ]),
         h("button", {
             type: "button",
             class: "button button-text button-text-danger",

@@ -1,6 +1,7 @@
 import { legacyOf, type AppState, type Store } from "../state/store";
 import type { Clip } from "../types";
 import type { LogEntry } from "../log/schema";
+import { NO_AUDIO_LABEL } from "./clip-list";
 import { formatDuration, h } from "./dom";
 import { clipHash } from "./route";
 import { bulkRerunBlocked, pruneSelection, selectAllState, toggleAll } from "../queue/selection";
@@ -135,7 +136,7 @@ function createRow(
     h(
       "div",
       { class: "queue-actions" },
-      play,
+      clip.wav === null ? h("span", { class: "muted" }, NO_AUDIO_LABEL) : play,
       h(
         "a",
         {

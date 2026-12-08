@@ -75,7 +75,7 @@ export function createClipActions(deps: ClipActionDeps): {
   function play(clip: Clip): void {
     const wasPlaying = store.get().playingClipId === clip.id;
     stopPlayback();
-    if (wasPlaying) return;
+    if (wasPlaying || clip.wav === null) return;
     url = URL.createObjectURL(clip.wav);
     audio.src = url;
     store.set({ playingClipId: clip.id });
@@ -171,7 +171,12 @@ export function createClipActions(deps: ClipActionDeps): {
       deps.startRunner();
       announce(`Clip ${clip.index} queued for ${models.map(variantShortLabel).join(", ")}.`);
     },
-    rerunMany(clips, includeFinished) {
+    rerunMany(chosen, includeFinished) {
+      const clips = chosen.filter((c) => c.wav !== null);
+      if (clips.length === 0) {
+        announce("Imported clips have no audio to run.");
+        return;
+      }
       const s = store.get();
       const models = s.settings.selectedModels.filter(isLocalVariantKey);
       if (models.length === 0) {
